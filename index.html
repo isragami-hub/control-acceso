@@ -17,7 +17,7 @@ h1{font-size:23px;margin:4px 0 14px}h2{font-size:18px;margin:0 0 12px}
 label{display:block;font-size:14px;font-weight:700;margin:12px 0 6px;color:#e5e8eb}
 input,textarea,select{width:100%;padding:12px;border-radius:8px;border:1px solid #66717b;background:#11171c;color:white;font-size:16px}
 textarea{min-height:70px;resize:vertical}.fieldrow{display:grid;grid-template-columns:1fr auto;gap:8px;align-items:end}
-.mic{background:#424c55;color:white;padding:11px;min-width:48px}
+.mic{background:#424c55;color:white;padding:12px;min-width:64px;min-height:60px;font-size:22px;touch-action:none}
 small,.muted{color:var(--muted)}.actions{display:flex;gap:9px;flex-wrap:wrap;margin-top:16px}
 .actions button{flex:1}.hidden{display:none!important}
 .notice{padding:12px;border-radius:8px;background:#343d45;margin:10px 0}.ok{border-left:4px solid var(--green)}.warn{border-left:4px solid var(--yellow)}
@@ -50,9 +50,8 @@ hr{border:0;border-top:1px solid #46515b;margin:15px 0}
 </div>
 <div class="notice warn" id="httpsNote">El dictado por voz requiere abrir esta página mediante HTTPS y conceder permiso al micrófono. Si abres el archivo directamente desde Descargas, el micrófono no estará disponible.</div>
 <div class="notice muted">Los campos marcados con * son obligatorios. Si no presenta identificación, escribe «Sin identificación». La placa es opcional.</div>
-<div class="actions"><button class="primary" id="review">REVISAR ENTRADA</button></div>
+<div class="actions"><button class="primary" id="saveEntry">GUARDAR ENTRADA</button></div>
 </div>
-<div id="reviewBox" class="panel hidden"><h2>Revisar registro</h2><div id="reviewText"></div><div class="actions"><button class="secondary" id="back">REGRESAR</button><button class="primary" id="save">GUARDAR ENTRADA</button></div></div>
 </section>
 <section id="salida" class="view hidden"><div class="panel"><h1>Registrar salida</h1>
 <label>Buscar por</label><select id="searchType"><option value="cono">Cono (número y color)</option><option value="placa">Placa</option><option value="letra">Letra de motocicleta</option><option value="visitante">Nombre o datos del visitante</option></select>
@@ -172,11 +171,51 @@ document.querySelectorAll('[data-mic]').forEach(btn=>{
  });
  ['pointerup','pointercancel','pointerleave'].forEach(ev=>btn.addEventListener(ev,finish));
 });
-$('review').onclick=()=>{let fields=['direccion','motivo','nombre','identificacion','modelo'];for(let f of fields){if(!$(f).value.trim()){alert('Completa el campo obligatorio: '+f);$(f).focus();return}}if(!$('identificacion').value.trim())$('identificacion').value='Sin identificación';let tipo=$('tipo').value,cono=$('cono').value;if(!cono){alert('Selecciona un cono o identificador.');return}if(tipo==='Automóvil'&&cono==='N/A'){alert('Selecciona un cono o PENDIENTE.');return}
-let data={tipo,direccion:$('direccion').value,motivo:$('motivo').value,nombre:$('nombre').value,identificacion:$('identificacion').value,cono,placa:$('placa').value.toUpperCase().replace(/\s+/g,'').replace(/[^A-Z0-9-]/g,''),modelo:$('modelo').value,comentarios:$('comentarios').value||'Sin comentarios'};
-$('reviewText').innerHTML=Object.entries(data).map(([k,v])=>`<p><b>${k}:</b> ${escapeHtml(v||'—')}</p>`).join('')+`<p><b>Entrada:</b> ${now()}</p>`;$('reviewBox').classList.remove('hidden')};
-$('back').onclick=()=>$('reviewBox').classList.add('hidden');
-$('save').onclick=()=>{let data={id:id(),...Object.fromEntries(['tipo','direccion','motivo','nombre','identificacion','cono','placa','modelo','comentarios'].map(k=>[k,k==='tipo'?$ ('tipo').value:k==='cono'?$ ('cono').value:k==='placa'?$ ('placa').value.toUpperCase().replace(/\s+/g,'').replace(/[^A-Z0-9-]/g,''):$ (k).value])),entry:now(),exit:null,active:true};records.unshift(data);saveData();$('reviewBox').classList.add('hidden');alert('Entrada registrada correctamente.');['direccion','motivo','nombre','identificacion','placa','modelo'].forEach(k=>$(k).value='');$('comentarios').value='Sin comentarios';optionsCono();setTab('ocupacion')};
+$('saveEntry').onclick=()=>{
+ let fields=['direccion','motivo','nombre','identificacion','modelo'];
+ for(let f of fields){
+  if(!$(f).value.trim()){
+   alert('Completa el campo obligatorio: '+f);
+   $(f).focus();
+   return;
+  }
+ }
+ const tipo=$('tipo').value;
+ const cono=$('cono').value;
+ if(!cono){alert('Selecciona un cono o identificador.');return;}
+ if(tipo==='Automóvil'&&cono==='N/A'){alert('Selecciona un cono o PENDIENTE.');return;}
+ if(tipo==='Motocicleta'&&cono!=='N/A'&&cono!=='PENDIENTE'){
+  alert('Para motocicleta, el identificador debe ser N/A o PENDIENTE.');
+  return;
+ }
+ if(cono!=='PENDIENTE'&&cono!=='N/A'&&records.some(r=>r.active&&r.cono===cono)){
+  alert(`El identificador ${cono} ya está ocupado. Selecciona otro.`);
+  optionsCono();
+  return;
+ }
+ const data={
+  id:id(),
+  tipo,
+  direccion:$('direccion').value.trim(),
+  motivo:$('motivo').value.trim(),
+  nombre:$('nombre').value.trim(),
+  identificacion:$('identificacion').value.trim(),
+  cono,
+  placa:$('placa').value.toUpperCase().replace(/\s+/g,'').replace(/[^A-Z0-9-]/g,''),
+  modelo:$('modelo').value.trim(),
+  comentarios:$('comentarios').value.trim()||'Sin comentarios',
+  entry:now(),
+  exit:null,
+  active:true
+ };
+ records.unshift(data);
+ saveData();
+ alert('Entrada registrada correctamente.');
+ ['direccion','motivo','nombre','identificacion','placa','modelo'].forEach(k=>$(k).value='');
+ $('comentarios').value='Sin comentarios';
+ optionsCono();
+ setTab('ocupacion');
+};
 function escapeHtml(s){return String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
 $('searchExit').onclick=()=>{let q=$('searchValue').value.trim().toUpperCase(),type=$('searchType').value;if(!q){alert('Escribe un dato para buscar.');return}let hits=records.filter(r=>r.active&&(type==='cono'?r.cono.toUpperCase()===q:type==='placa'?r.placa===q:type==='letra'?r.cono===q:type==='visitante'?(r.nombre.toUpperCase().includes(q)||r.placa.includes(q)):false));$('exitResults').innerHTML='';if(!hits.length){$('exitResults').innerHTML='<div class="notice warn">No hay una entrada activa que coincida.</div>';return}hits.forEach(r=>{let d=document.createElement('div');d.className='vehicle';d.innerHTML=`<strong>${escapeHtml(r.nombre)}</strong><p>${escapeHtml(r.modelo)} · Placa: ${escapeHtml(r.placa||'Sin placa')} · ${escapeHtml(r.cono)}</p><p>Entrada: ${escapeHtml(r.entry)}</p><button class="primary">SELECCIONAR</button>`;d.querySelector('button').onclick=()=>selectExit(r);$('exitResults').append(d)})};
 function selectExit(r){selectedExit=r;$('exitConfirm').classList.remove('hidden');$('exitDetails').innerHTML=`<b>${escapeHtml(r.nombre)}</b><br>${escapeHtml(r.direccion)}<br>${escapeHtml(r.modelo)}<br>Placa: ${escapeHtml(r.placa||'Sin placa')}<br>Identificador: ${escapeHtml(r.cono)}<br>Entrada: ${escapeHtml(r.entry)}<br><br>¿Confirma que este vehículo está saliendo?`;$('coneCheckLabel').classList.toggle('hidden',r.tipo!=='Automóvil');$('coneRecovered').checked=false}
