@@ -105,6 +105,70 @@ document.querySelectorAll('[data-mic]').forEach(btn=>{
       return;
      }
      const color=/\b(amarillo|amarilla)\b/.test(normalized)?'Amarillo':(/\b(anaranjado|anaranjada|naranja)\b/.test(normalized)?'Anaranjado':null);
+     const numeric=normalized.match(/(?:^|\\s)(\\d{1,2})(?=\\s|$)/);
+     const tokens=normalized.split(/[^a-z0-9]+/).filter(Boolean);
+     let n=numeric?Number(numeric[1]):null;
+     if(n===null){
+      for(let i=0;i<tokens.length;i++){
+       const token=tokens[i];
+       if(numberWords[token]){n=numberWords[token];break;}
+       if(token==='veinte'&&tokens[i+1]==='y'&&numberWords[tokens[i+2]]){n=20+numberWords[tokens[i+2]];break;}
+       if(token==='veinti'&&numberWords[tokens[i+1]]){n=20+numberWords[tokens[i+1]];break;}
+      }
+     }
+     if(!color||n===null||n<1||n>30){alert('No pude identificar el número y el color. Di, por ejemplo: «cinco amarillo» o «veinte y uno anaranjado».');return;}
+     const choice=`${n} ${color}`,option=[...$('cono').options].find(o=>o.value===choice);
+     if(!option){alert('Ese cono no corresponde al tipo de vehículo seleccionado.');return;}
+     if(option.disabled){alert(`El cono ${choice} está ocupado. Di otro cono disponible.`);return;}
+     $('cono').value=choice;
+     return;
+    }
+    $(btn.dataset.mic).value=btn.dataset.mic==='placa'?val.toUpperCase().replace(/\s+/g,'').replace(/[^A-Z0-9-]/g,''):val;
+   };
+   rec.onerror=ev=>{if(ev.error==='not-allowed')alert('Permiso de micrófono o reconocimiento de voz denegado. Revisa los permisos del sitio.');else if(ev.error==='service-not-allowed'||ev.error==='network')alert('El servicio de reconocimiento de voz no está disponible. Comprueba Internet y vuelve a intentar.');};
+   rec.onend=()=>{active=false;btn.textContent='🎙';btn.style.background='';if(permissionStream){permissionStream.getTracks().forEach(t=>t.stop());permissionStream=null}};
+   active=true;btn.textContent='■';btn.style.background='#b54b42';rec.start();
+  }catch(err){if(err.name==='NotAllowedError')alert('No se concedió permiso para usar el micrófono. Autorízalo para este sitio en Chrome.');else alert('No se pudo activar el micrófono: '+err.message);if(permissionStream){permissionStream.getTracks().forEach(t=>t.stop());permissionStream=null}}
+ });
+ ['pointerup','pointercancel','pointerleave'].forEach(ev=>btn.addEventListener(ev,finish));
+});
+$('review').onclick=()=>{let fields=['direccion','motivo','nombre','identificacion','modelo'];for(let f of fields){if(!$(f).value.trim()){alert('Completa el campo obligatorio: '+f);$(f).focus();return}}if(!$('identificacion').value.trim())$('identificacion').value='Sin identificación';let tipo=$('tipo').value,cono=$('cono').value;if(!cono){alert('Selecciona un cono o identificador.');return}if(tipo==='Automóvil'&&cono==='N/A'){alert('Selecciona un cono o PENDIENTE.');return}
+let data={tipo,direccion:$('direccion').value,motivo:$('motivo').value,nombre:$('nombre').value,identificacion:$('identificacion').value,cono,placa:$('placa').value.toUpperCase().replace(/\s+/g,'').replace(/[^A-Z0-9-]/g,''),modelo:$('modelo').value,comentarios:$('comentarios').value||'Sin comentarios'};
+$('reviewText').innerHTML=Object.entries(data).map(([k,v])=>`<p><b>${k}:</b> ${escapeHtml(v||'—')}</p>`).join('')+`<p><b>Entrada:</b> ${now()}</p>`;$('reviewBox').classList.remove('hidden')};
+$('back').onclick=()=>$('reviewBox').classList.add('hidden');
+$('save').onclick=()=>{let data={id:id(),...Object.fromEntries(['tipo','direccion','motivo','nombre','identificacion','cono','placa','modelo','comentarios'].map(k=>[k,k==='tipo'?$ ('tipo').value:k==='cono'?$ ('cono').value:k==='placa'?$ ('placa').value.toUpperCase().replace(/\s+/g,'').replace(/[^A-Z0-9-]/g,''):$ (k).value])),entry:now(),exit:null,active:true};records.unshift(data);saveData();$('reviewBox').classList.add('hidden');alert('Entrada registrada correctamente.');['direccion','motivo','nombre','identificacion','placa','modelo'].forEach(k=>$(k).value='');$('comentarios').value='Sin comentarios';optionsCono();setTab('ocupacion')};
+function escapeHtml(s){return String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
+$('searchExit').onclick=()=>{let q=$('searchValue').value.trim().toUpperCase(),type=$('searchType').value;if(!q){alert('Escribe un dato para buscar.');return}let hits=records.filter(r=>r.active&&(type==='cono'?r.cono.toUpperCase()===q:type==='placa'?r.placa===q:type==='letra'?r.cono===q:type==='visitante'?(r.nombre.toUpperCase().includes(q)||r.placa.includes(q)):false));$('exitResults').innerHTML='';if(!hits.length){$('exitResults').innerHTML='<div class="notice warn">No hay una entrada activa que coincida.</div>';return}hits.forEach(r=>{let d=document.createElement('div');d.className='vehicle';d.innerHTML=`<strong>${escapeHtml(r.nombre)}</strong><p>${escapeHtml(r.modelo)} · Placa: ${escapeHtml(r.placa||'Sin placa')} · ${escapeHtml(r.cono)}</p><p>Entrada: ${escapeHtml(r.entry)}</p><button class="primary">SELECCIONAR</button>`;d.querySelector('button').onclick=()=>selectExit(r);$('exitResults').append(d)})};
+function selectExit(r){selectedExit=r;$('exitConfirm').classList.remove('hidden');$('exitDetails').innerHTML=`<b>${escapeHtml(r.nombre)}</b><br>${escapeHtml(r.direccion)}<br>${escapeHtml(r.modelo)}<br>Placa: ${escapeHtml(r.placa||'Sin placa')}<br>Identificador: ${escapeHtml(r.cono)}<br>Entrada: ${escapeHtml(r.entry)}<br><br>¿Confirma que este vehículo está saliendo?`;$('coneCheckLabel').classList.toggle('hidden',r.tipo!=='Automóvil');$('coneRecovered').checked=false}
+$('cancelExit').onclick=()=>{$('exitConfirm').classList.add('hidden');selectedExit=null};
+$('confirmExit').onclick=()=>{if(!selectedExit)return;if(selectedExit.tipo==='Automóvil'&&selectedExit.cono!=='PENDIENTE'&&!$('coneRecovered').checked){alert('Confirma la recuperación física del cono para registrar la salida.');return}selectedExit.active=false;selectedExit.exit=now();saveData();$('exitConfirm').classList.add('hidden');$('exitResults').innerHTML='';$('searchValue').value='';selectedExit=null;alert('Salida registrada correctamente.');setTab('ocupacion')};
+function vehicleCard(r){return `<div class="vehicle"><strong>${escapeHtml(r.nombre)}</strong><p>${escapeHtml(r.tipo)} · ${escapeHtml(r.modelo)}</p><p>Placa: ${escapeHtml(r.placa||'Sin placa')} · Identificador: ${escapeHtml(r.cono)}</p><small>Entrada: ${escapeHtml(r.entry)} ${r.exit?' · Salida: '+escapeHtml(r.exit):''}</small></div>`}
+function renderOccupancy(){let active=records.filter(r=>r.active),departed=records.filter(r=>!r.active&&new Date(r.exit).toDateString()===new Date().toDateString());['yellowMap','orangeMap','bikeMap'].forEach(k=>$(k).innerHTML='');for(let color of ['Amarillo','Anaranjado'])for(let n=1;n<=30;n++){let val=`${n} ${color}`,r=active.find(x=>x.cono===val),d=document.createElement('div');d.className='cone '+(color==='Amarillo'?'yellow':'orange')+(r?' occupied':'');d.textContent=n;d.title=r?`${r.nombre} — ${r.modelo}`:'Disponible';$(color==='Amarillo'?'yellowMap':'orangeMap').append(d)}for(let l of ['A','B','C','D','E']){let r=active.find(x=>x.cono===l),d=document.createElement('div');d.className='cone'+(r?' occupied':'');d.textContent=l;d.title=r?`${r.nombre} — ${r.modelo}`:'Disponible';$('bikeMap').append(d)}
+$('pending').innerHTML=active.filter(r=>r.cono==='PENDIENTE').map(vehicleCard).join('')||'<small>No hay vehículos pendientes.</small>';$('departed').innerHTML=departed.map(vehicleCard).join('')||'<small>No hay salidas registradas hoy.</small>'}
+function renderHistory(){let q=($('historySearch').value||'').toUpperCase();$('historyList').innerHTML=records.filter(r=>r.nombre.toUpperCase().includes(q)||r.placa.includes(q)).map(vehicleCard).join('')||'<small>No se encontraron registros.</small>'}
+$('historySearch').oninput=renderHistory;
+</script></body></html>eturn}
+  try{
+   // Request permission, then release the raw stream before SpeechRecognition opens its own audio capture.
+   permissionStream=await navigator.mediaDevices.getUserMedia({audio:true});
+   permissionStream.getTracks().forEach(t=>t.stop());permissionStream=null;
+   rec=new SR();rec.lang='es-MX';rec.interimResults=false;rec.continuous=false;
+   rec.onresult=ev=>{
+    const val=ev.results[0][0].transcript;
+    if(btn.dataset.mic==='cono'){
+     const normalized=val.toLocaleLowerCase('es-MX').normalize('NFD').replace(/[\u0300-\u036f]/g,'').trim();
+     const numberWords={'uno':1,'un':1,'una':1,'dos':2,'tres':3,'cuatro':4,'cinco':5,'seis':6,'siete':7,'ocho':8,'nueve':9,'diez':10,'once':11,'doce':12,'trece':13,'catorce':14,'quince':15,'dieciseis':16,'diecisiete':17,'dieciocho':18,'diecinueve':19,'veinte':20,'veintiuno':21,'veintiun':21,'veintidos':22,'veintitres':23,'veinticuatro':24,'veinticinco':25,'veintiseis':26,'veintisiete':27,'veintiocho':28,'veintinueve':29,'treinta':30};
+     if(/\b(pendiente|sin cono|sin letra)\b/.test(normalized)){
+      $('cono').value='PENDIENTE';
+      if(!$('cono').value)alert('La opción pendiente no está disponible para esta selección.');
+      return;
+     }
+     if(/\b(no aplica|n a|ene a)\b/.test(normalized)){
+      $('cono').value='N/A';
+      if(!$('cono').value)alert('N/A solo corresponde a motocicletas.');
+      return;
+     }
+     const color=/\b(amarillo|amarilla)\b/.test(normalized)?'Amarillo':(/\b(anaranjado|anaranjada|naranja)\b/.test(normalized)?'Anaranjado':null);
      const numeric=normalized.match(/\b(\d{1,2})\b/);
      let n=numeric?Number(numeric[1]):null;
      if(n===null){for(const [word,value] of Object.entries(numberWords)){if(new RegExp('\\\\b'+word+'\\\\b').test(normalized)){n=value;break;}}}
