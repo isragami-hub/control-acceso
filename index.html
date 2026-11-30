@@ -43,7 +43,7 @@ hr{border:0;border-top:1px solid #46515b;margin:15px 0}
 <div class="fieldrow"><div><label>2. Motivo *</label><input id="motivo" placeholder="Motivo de la visita"></div><button class="mic" data-mic="motivo">🎙</button></div>
 <div class="fieldrow"><div><label>3. Nombre completo o razón social *</label><input id="nombre"></div><button class="mic" data-mic="nombre">🎙</button></div>
 <div class="fieldrow"><div><label>4. Identificación *</label><input id="identificacion" placeholder="INE, licencia, pasaporte..."></div><button class="mic" data-mic="identificacion">🎙</button></div>
-<div class="fieldrow"><div><label>5. Cono / identificador</label><select id="cono"></select></div><span></span></div>
+<div class="fieldrow"><div><label>5. Cono / identificador</label><select id="cono"></select></div><button class="mic" data-mic="cono" aria-label="Mantener pulsado para dictar cono">🎙</button></div>
 <div class="fieldrow"><div><label>6. Placa</label><input id="placa" placeholder="Opcional"></div><button class="mic" data-mic="placa">🎙</button></div>
 <div class="fieldrow"><div><label>7. Modelo *</label><input id="modelo" placeholder="Ej. Automóvil Nissan Versa rojo"></div><button class="mic" data-mic="modelo">🎙</button></div>
 <div class="fieldrow"><div><label>8. Comentarios</label><input id="comentarios" value="Sin comentarios"></div><button class="mic" data-mic="comentarios">🎙</button></div>
@@ -89,7 +89,34 @@ document.querySelectorAll('[data-mic]').forEach(btn=>{
    permissionStream=await navigator.mediaDevices.getUserMedia({audio:true});
    permissionStream.getTracks().forEach(t=>t.stop());permissionStream=null;
    rec=new SR();rec.lang='es-MX';rec.interimResults=false;rec.continuous=false;
-   rec.onresult=ev=>{const val=ev.results[0][0].transcript;$(btn.dataset.mic).value=btn.dataset.mic==='placa'?val.toUpperCase().replace(/\s+/g,'').replace(/[^A-Z0-9-]/g,''):val};
+   rec.onresult=ev=>{
+    const val=ev.results[0][0].transcript;
+    if(btn.dataset.mic==='cono'){
+     const normalized=val.toLocaleLowerCase('es-MX').normalize('NFD').replace(/[\u0300-\u036f]/g,'').trim();
+     const numberWords={'uno':1,'un':1,'una':1,'dos':2,'tres':3,'cuatro':4,'cinco':5,'seis':6,'siete':7,'ocho':8,'nueve':9,'diez':10,'once':11,'doce':12,'trece':13,'catorce':14,'quince':15,'dieciseis':16,'diecisiete':17,'dieciocho':18,'diecinueve':19,'veinte':20,'veintiuno':21,'veintiun':21,'veintidos':22,'veintitres':23,'veinticuatro':24,'veinticinco':25,'veintiseis':26,'veintisiete':27,'veintiocho':28,'veintinueve':29,'treinta':30};
+     if(/\b(pendiente|sin cono|sin letra)\b/.test(normalized)){
+      $('cono').value='PENDIENTE';
+      if(!$('cono').value)alert('La opción pendiente no está disponible para esta selección.');
+      return;
+     }
+     if(/\b(no aplica|n a|ene a)\b/.test(normalized)){
+      $('cono').value='N/A';
+      if(!$('cono').value)alert('N/A solo corresponde a motocicletas.');
+      return;
+     }
+     const color=/\b(amarillo|amarilla)\b/.test(normalized)?'Amarillo':(/\b(anaranjado|anaranjada|naranja)\b/.test(normalized)?'Anaranjado':null);
+     const numeric=normalized.match(/\b(\d{1,2})\b/);
+     let n=numeric?Number(numeric[1]):null;
+     if(n===null){for(const [word,value] of Object.entries(numberWords)){if(new RegExp('\\\\b'+word+'\\\\b').test(normalized)){n=value;break;}}}
+     if(!color||!n||n<1||n>30){alert('Di el número y el color del cono. Por ejemplo: «cinco amarillo» o «doce anaranjado».');return;}
+     const choice=`${n} ${color}`,option=[...$('cono').options].find(o=>o.value===choice);
+     if(!option){alert('Ese cono no corresponde al tipo de vehículo seleccionado.');return;}
+     if(option.disabled){alert(`El cono ${choice} está ocupado. Di otro cono disponible.`);return;}
+     $('cono').value=choice;
+     return;
+    }
+    $(btn.dataset.mic).value=btn.dataset.mic==='placa'?val.toUpperCase().replace(/\s+/g,'').replace(/[^A-Z0-9-]/g,''):val;
+   };
    rec.onerror=ev=>{if(ev.error==='not-allowed')alert('Permiso de micrófono o reconocimiento de voz denegado. Revisa los permisos del sitio.');else if(ev.error==='service-not-allowed'||ev.error==='network')alert('El servicio de reconocimiento de voz no está disponible. Comprueba Internet y vuelve a intentar.');};
    rec.onend=()=>{active=false;btn.textContent='🎙';btn.style.background='';if(permissionStream){permissionStream.getTracks().forEach(t=>t.stop());permissionStream=null}};
    active=true;btn.textContent='■';btn.style.background='#b54b42';rec.start();
