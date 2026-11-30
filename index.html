@@ -85,8 +85,9 @@ document.querySelectorAll('[data-mic]').forEach(btn=>{
   if(!SR){alert('Este navegador no ofrece reconocimiento de voz compatible. Prueba Chrome actualizado.');return}
   if(!navigator.mediaDevices?.getUserMedia){alert('No se puede solicitar permiso de micrófono en este contexto. Abre la aplicación desde HTTPS.');return}
   try{
-   // Request permission explicitly, then release this stream; speech recognition uses the browser speech service.
+   // Request permission, then release the raw stream before SpeechRecognition opens its own audio capture.
    permissionStream=await navigator.mediaDevices.getUserMedia({audio:true});
+   permissionStream.getTracks().forEach(t=>t.stop());permissionStream=null;
    rec=new SR();rec.lang='es-MX';rec.interimResults=false;rec.continuous=false;
    rec.onresult=ev=>{const val=ev.results[0][0].transcript;$(btn.dataset.mic).value=btn.dataset.mic==='placa'?val.toUpperCase().replace(/\s+/g,'').replace(/[^A-Z0-9-]/g,''):val};
    rec.onerror=ev=>{if(ev.error==='not-allowed')alert('Permiso de micrófono o reconocimiento de voz denegado. Revisa los permisos del sitio.');else if(ev.error==='service-not-allowed'||ev.error==='network')alert('El servicio de reconocimiento de voz no está disponible. Comprueba Internet y vuelve a intentar.');};
