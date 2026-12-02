@@ -91,6 +91,23 @@ const saveData=()=>localStorage.setItem('ca_demo_records',JSON.stringify(records
 const now=()=>new Date().toLocaleString('es-MX',{hour12:false});
 const id=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,6);
 
+// Formatea nombres propios y conserva en minúscula partículas habituales.
+function formatPersonName(value){
+ const particles = new Set(['de','del','la','las','los','y','e','da','das','do','dos','van','von']);
+ return String(value||'').trim().toLocaleLowerCase('es-MX').replace(/\\s+/g,' ')
+  .split(' ')
+  .map((word,index)=>{
+   if(!word)return word;
+   return word.split(/(-|')/).map(part=>{
+    if(part==='-'||part==="'")return part;
+    if(!part)return part;
+    if(index>0 && particles.has(part))return part;
+    return part.charAt(0).toLocaleUpperCase('es-MX')+part.slice(1);
+   }).join('');
+  }).join(' ');
+}
+
+
 // Conversión de dictados habituales de números españoles del 1 al 30.
 function normalizeSpeech(text){
  return String(text).toLocaleLowerCase('es-MX').normalize('NFD')
@@ -254,7 +271,7 @@ $('saveEntry').onclick=()=>{
   tipo,
   direccion:[$('direccion').value.trim(),$('numeroDomicilio').value.trim()?'número '+$('numeroDomicilio').value.trim():''].filter(Boolean).join(', '),
   motivo:$('motivo').value.trim(),
-  nombre:$('nombre').value.trim(),
+  nombre:formatPersonName($('nombre').value),
   identificacion:$('identificacion').value.trim(),
   cono,
   placa:$('placa').value.toUpperCase().replace(/\s+/g,'').replace(/[^A-Z0-9-]/g,''),
@@ -274,11 +291,11 @@ $('saveEntry').onclick=()=>{
  setTab('ocupacion');
 };
 function escapeHtml(s){return String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
-$('searchExit').onclick=()=>{let q=$('searchValue').value.trim().toUpperCase(),type=$('searchType').value;if(!q){alert('Escribe un dato para buscar.');return}let hits=records.filter(r=>r.active&&(type==='cono'?r.cono.toUpperCase()===q:type==='placa'?r.placa===q:type==='letra'?r.cono===q:type==='visitante'?(r.nombre.toUpperCase().includes(q)||r.placa.includes(q)):false));$('exitResults').innerHTML='';if(!hits.length){$('exitResults').innerHTML='<div class="notice warn">No hay una entrada activa que coincida.</div>';return}hits.forEach(r=>{let d=document.createElement('div');d.className='vehicle';d.innerHTML=`<strong>${escapeHtml(r.nombre)}</strong><p>${escapeHtml(r.modelo)} · Placa: ${escapeHtml(r.placa||'Sin placa')} · ${escapeHtml(r.cono)}</p><p>Entrada: ${escapeHtml(r.entry)}</p><button class="primary">SELECCIONAR</button>`;d.querySelector('button').onclick=()=>selectExit(r);$('exitResults').append(d)})};
-function selectExit(r){selectedExit=r;$('exitConfirm').classList.remove('hidden');$('exitDetails').innerHTML=`<b>${escapeHtml(r.nombre)}</b><br>${escapeHtml(r.direccion)}<br>${escapeHtml(r.modelo)}<br>Placa: ${escapeHtml(r.placa||'Sin placa')}<br>Identificador: ${escapeHtml(r.cono)}<br>Entrada: ${escapeHtml(r.entry)}<br><br>¿Confirma que este vehículo está saliendo?`;$('coneCheckLabel').classList.toggle('hidden',r.tipo!=='Automóvil');$('coneRecovered').checked=false}
+$('searchExit').onclick=()=>{let q=$('searchValue').value.trim().toUpperCase(),type=$('searchType').value;if(!q){alert('Escribe un dato para buscar.');return}let hits=records.filter(r=>r.active&&(type==='cono'?r.cono.toUpperCase()===q:type==='placa'?r.placa===q:type==='letra'?r.cono===q:type==='visitante'?(r.nombre.toUpperCase().includes(q)||r.placa.includes(q)):false));$('exitResults').innerHTML='';if(!hits.length){$('exitResults').innerHTML='<div class="notice warn">No hay una entrada activa que coincida.</div>';return}hits.forEach(r=>{let d=document.createElement('div');d.className='vehicle';d.innerHTML=`<strong>${escapeHtml(formatPersonName(r.nombre))}</strong><p>${escapeHtml(r.modelo)} · Placa: ${escapeHtml(r.placa||'Sin placa')} · ${escapeHtml(r.cono)}</p><p>Entrada: ${escapeHtml(r.entry)}</p><button class="primary">SELECCIONAR</button>`;d.querySelector('button').onclick=()=>selectExit(r);$('exitResults').append(d)})};
+function selectExit(r){selectedExit=r;$('exitConfirm').classList.remove('hidden');$('exitDetails').innerHTML=`<b>${escapeHtml(formatPersonName(r.nombre))}</b><br>${escapeHtml(r.direccion)}<br>${escapeHtml(r.modelo)}<br>Placa: ${escapeHtml(r.placa||'Sin placa')}<br>Identificador: ${escapeHtml(r.cono)}<br>Entrada: ${escapeHtml(r.entry)}<br><br>¿Confirma que este vehículo está saliendo?`;$('coneCheckLabel').classList.toggle('hidden',r.tipo!=='Automóvil');$('coneRecovered').checked=false}
 $('cancelExit').onclick=()=>{$('exitConfirm').classList.add('hidden');selectedExit=null};
 $('confirmExit').onclick=()=>{if(!selectedExit)return;if(selectedExit.tipo==='Automóvil'&&selectedExit.cono!=='PENDIENTE'&&!$('coneRecovered').checked){alert('Confirma la recuperación física del cono para registrar la salida.');return}selectedExit.active=false;selectedExit.exit=now();saveData();$('exitConfirm').classList.add('hidden');$('exitResults').innerHTML='';$('searchValue').value='';selectedExit=null;alert('Salida registrada correctamente.');setTab('ocupacion')};
-function vehicleCard(r){return `<div class="vehicle"><strong>${escapeHtml(r.nombre)}</strong><p>${escapeHtml(r.tipo)} · ${escapeHtml(r.modelo)}</p><p>Placa: ${escapeHtml(r.placa||'Sin placa')} · Identificador: ${escapeHtml(r.cono)}</p><small>Entrada: ${escapeHtml(r.entry)} ${r.exit?' · Salida: '+escapeHtml(r.exit):''}</small></div>`}
+function vehicleCard(r){return `<div class="vehicle"><strong>${escapeHtml(formatPersonName(r.nombre))}</strong><p>${escapeHtml(r.tipo)} · ${escapeHtml(r.modelo)}</p><p>Placa: ${escapeHtml(r.placa||'Sin placa')} · Identificador: ${escapeHtml(r.cono)}</p><small>Entrada: ${escapeHtml(r.entry)} ${r.exit?' · Salida: '+escapeHtml(r.exit):''}</small></div>`}
 function renderOccupancy(){let active=records.filter(r=>r.active),departed=records.filter(r=>!r.active&&new Date(r.exit).toDateString()===new Date().toDateString());['yellowMap','orangeMap','bikeMap'].forEach(k=>$(k).innerHTML='');for(let color of ['Amarillo','Anaranjado'])for(let n=1;n<=30;n++){let val=`${n} ${color}`,r=active.find(x=>x.cono===val),d=document.createElement('div');d.className='cone '+(color==='Amarillo'?'yellow':'orange')+(r?' occupied':'');d.textContent=n;d.title=r?`${r.nombre} — ${r.modelo}`:'Disponible';$(color==='Amarillo'?'yellowMap':'orangeMap').append(d)}for(let l of ['A','B','C','D','E']){let r=active.find(x=>x.cono===l),d=document.createElement('div');d.className='cone'+(r?' occupied':'');d.textContent=l;d.title=r?`${r.nombre} — ${r.modelo}`:'Disponible';$('bikeMap').append(d)}
 $('pending').innerHTML=active.filter(r=>r.cono==='PENDIENTE').map(vehicleCard).join('')||'<small>No hay vehículos pendientes.</small>';$('departed').innerHTML=departed.map(vehicleCard).join('')||'<small>No hay salidas registradas hoy.</small>'}
 function renderHistory(){let q=($('historySearch').value||'').toUpperCase();$('historyList').innerHTML=records.filter(r=>r.nombre.toUpperCase().includes(q)||r.placa.includes(q)).map(vehicleCard).join('')||'<small>No se encontraron registros.</small>'}
