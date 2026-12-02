@@ -2,6 +2,9 @@
 <html lang="es">
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#101418">
+<link rel="manifest" href="./manifest.webmanifest">
+<link rel="icon" type="image/png" sizes="192x192" href="./icon-192.png">
 <title>CONTROL DE ACCESO — Entradas y salidas</title>
 <style>
 :root{--bg:#171b20;--panel:#252c33;--panel2:#303941;--yellow:#f2c400;--orange:#f28c28;--text:#f4f5f6;--muted:#b9c0c7;--green:#39b86a;--red:#d95b55}
@@ -42,7 +45,22 @@ hr{border:0;border-top:1px solid #46515b;margin:15px 0}
 <div class="panel"><h1>Registrar entrada</h1>
 <label>Tipo de vehículo</label><select id="tipo"><option value="Automóvil">Automóvil</option><option value="Motocicleta">Motocicleta</option></select>
 <div id="fields">
-<div class="fieldrow"><div><label>1. Dirección *</label><input id="direccion" placeholder="Persona o lugar a quien visita"></div><button class="mic" data-mic="direccion" aria-label="Mantener pulsado para dictar">🎙</button></div>
+<div class="fieldrow"><div><label>1. Dirección *</label><input id="direccion" placeholder="Dicta o escribe calle/cerrada"></div><button class="mic" data-mic="direccion" aria-label="Mantener pulsado para dictar">🎙</button></div>
+<label for="direccionCatalogo">Seleccionar calle o cerrada (opcional)</label>
+<select id="direccionCatalogo">
+<option value="">Elegir del catálogo…</option>
+<option value="1ra. Cerrada de Volcanes">1ra. Cerrada de Volcanes</option>
+<option value="1er. Retorno de Popocatépetl">1er. Retorno de Popocatépetl</option>
+<option value="Azahares">Azahares</option>
+<option value="Nardos">Nardos</option>
+<option value="Callejón Lirios">Callejón Lirios</option>
+<option value="Parque Popocatépetl">Parque Popocatépetl</option>
+<option value="Parque Iztaccíhuatl">Parque Iztaccíhuatl</option>
+<option value="Callejón Azaleas">Callejón Azaleas</option>
+<option value="2da. Cerrada de Volcanes">2da. Cerrada de Volcanes</option>
+</select>
+<label for="numeroDomicilio">Número de domicilio</label>
+<input id="numeroDomicilio" inputmode="numeric" placeholder="Número de casa">
 <div class="fieldrow"><div><label>2. Motivo *</label><input id="motivo" placeholder="Motivo de la visita"></div><button class="mic" data-mic="motivo">🎙</button></div>
 <div class="fieldrow"><div><label>3. Nombre completo o razón social *</label><input id="nombre"></div><button class="mic" data-mic="nombre">🎙</button></div>
 <div class="fieldrow"><div><label>4. Identificación *</label><input id="identificacion" placeholder="INE, licencia, pasaporte..."></div><button class="mic" data-mic="identificacion">🎙</button></div>
@@ -78,6 +96,37 @@ function normalizeSpeech(text){
  return String(text).toLocaleLowerCase('es-MX').normalize('NFD')
   .replace(/[\u0300-\u036f]/g,'').replace(/[.,;:!?¿¡]/g,' ').trim();
 }
+const addressCatalog = [
+ {name:'1ra. Cerrada de Volcanes',aliases:['1ra de volcanes','primera cerrada de volcanes','primera de volcanes']},
+ {name:'1er. Retorno de Popocatépetl',aliases:['1er retorno de popocatepetl','primer retorno de popocatepetl','1er retorno de popocatepel','primer retorno de popocatepel']},
+ {name:'Azahares',aliases:['azahares','asares','azarees','azares']},
+ {name:'Nardos',aliases:['nardos']},
+ {name:'Callejón Lirios',aliases:['callejon lirios','callejon de los lirios','lirios']},
+ {name:'Parque Popocatépetl',aliases:['parque popocatepetl','popocatepetl','popocatepel','popo']},
+ {name:'Parque Iztaccíhuatl',aliases:['parque iztaccihuatl','iztacihuatl','icstacihual','ixtacihual','ista','icsta iztlacihuatl']},
+ {name:'Callejón Azaleas',aliases:['callejon azaleas','azaleas','asaleas','azalias','nasales','callejones alias','asalías','callejon asalías','callejona alias','callejon de azaleas','callejon de asaleas','callejon de azalias','callejon de asalías','callejon de las azaleas','callejon nasales','callejon de nasales','callejona azalias','callejóndas alias','callejon alias','callejon de azalia','callejon azalia','callejon nazalia','callejon de nazalia','callejon de las sales','callejon de las alias','callejon las alias','callejon de alias']},
+ {name:'2da. Cerrada de Volcanes',aliases:['2da cerrada de volcanes','segunda cerrada de volcanes','segunda de volcanes']}
+];
+function matchOfficialAddress(text){
+ const normalized=normalizeSpeech(text);
+ const matches=addressCatalog.flatMap(item=>[item.name,...item.aliases].map(alias=>({name:item.name,alias:normalizeSpeech(alias)})))
+  .filter(item=>item.alias && normalized.includes(item.alias))
+  .sort((a,b)=>b.alias.length-a.alias.length);
+ return matches.length?matches[0].name:null;
+}
+function normalizeAddressDictation(text){
+ const official=matchOfficialAddress(text);
+ if(!official)return text;
+ const normalized=normalizeSpeech(text);
+ const numberMatch=normalized.match(/\b(?:numero|num|casa)?\s*(\d{1,5})\b/);
+ if(numberMatch && !$('numeroDomicilio').value)$('numeroDomicilio').value=numberMatch[1];
+ $('direccionCatalogo').value=official;
+ return official;
+}
+$('direccionCatalogo').onchange=()=>{
+ if($('direccionCatalogo').value)$('direccion').value=$('direccionCatalogo').value;
+};
+
 function parseSpanishNumber(text){
  const normalized=normalizeSpeech(text);
  const tokens=normalized.split(/[^a-z0-9]+/).filter(Boolean);
@@ -165,7 +214,11 @@ document.querySelectorAll('[data-mic]').forEach(btn=>{
      $('cono').value=choice;
      return;
     }
-    $(btn.dataset.mic).value=btn.dataset.mic==='placa'?val.toUpperCase().replace(/\s+/g,'').replace(/[^A-Z0-9-]/g,''):val;
+    if(btn.dataset.mic==='direccion'){
+     $('direccion').value=normalizeAddressDictation(val);
+    }else{
+     $(btn.dataset.mic).value=btn.dataset.mic==='placa'?val.toUpperCase().replace(/\s+/g,'').replace(/[^A-Z0-9-]/g,''):val;
+    }
    };
    rec.onerror=ev=>{if(ev.error==='not-allowed')alert('Permiso de micrófono o reconocimiento de voz denegado. Revisa los permisos del sitio.');else if(ev.error==='service-not-allowed'||ev.error==='network')alert('El servicio de reconocimiento de voz no está disponible. Comprueba Internet y vuelve a intentar.');};
    rec.onend=()=>{active=false;btn.textContent='🎙';btn.style.background='';if(permissionStream){permissionStream.getTracks().forEach(t=>t.stop());permissionStream=null}};
@@ -199,7 +252,7 @@ $('saveEntry').onclick=()=>{
  const data={
   id:id(),
   tipo,
-  direccion:$('direccion').value.trim(),
+  direccion:[$('direccion').value.trim(),$('numeroDomicilio').value.trim()?'número '+$('numeroDomicilio').value.trim():''].filter(Boolean).join(', '),
   motivo:$('motivo').value.trim(),
   nombre:$('nombre').value.trim(),
   identificacion:$('identificacion').value.trim(),
@@ -214,7 +267,8 @@ $('saveEntry').onclick=()=>{
  records.unshift(data);
  saveData();
  alert('Entrada registrada correctamente.');
- ['direccion','motivo','nombre','identificacion','placa','modelo'].forEach(k=>$(k).value='');
+ ['direccion','numeroDomicilio','motivo','nombre','identificacion','placa','modelo'].forEach(k=>$(k).value='');
+  $('direccionCatalogo').value='';
  $('comentarios').value='Sin comentarios';
  optionsCono();
  setTab('ocupacion');
@@ -229,4 +283,13 @@ function renderOccupancy(){let active=records.filter(r=>r.active),departed=recor
 $('pending').innerHTML=active.filter(r=>r.cono==='PENDIENTE').map(vehicleCard).join('')||'<small>No hay vehículos pendientes.</small>';$('departed').innerHTML=departed.map(vehicleCard).join('')||'<small>No hay salidas registradas hoy.</small>'}
 function renderHistory(){let q=($('historySearch').value||'').toUpperCase();$('historyList').innerHTML=records.filter(r=>r.nombre.toUpperCase().includes(q)||r.placa.includes(q)).map(vehicleCard).join('')||'<small>No se encontraron registros.</small>'}
 $('historySearch').oninput=renderHistory;
-</script></body></html>
+</script>
+<script>
+if ('serviceWorker' in navigator && location.protocol === 'https:') {
+  window.addEventListener('load', () => {
+    navigator.serviceWorker.register('./sw.js')
+      .catch(error => console.error('No se pudo registrar el Service Worker:', error));
+  });
+}
+</script>
+</body></html>
