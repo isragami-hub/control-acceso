@@ -81,7 +81,7 @@ hr{border:0;border-top:1px solid #46515b;margin:15px 0}
 <div id="exitConfirm" class="hidden"><div class="notice warn" id="exitDetails"></div><label id="coneCheckLabel" class="hidden"><input type="checkbox" id="coneRecovered" style="width:auto"> Confirmo que recuperé físicamente el cono.</label><div class="actions"><button class="secondary" id="cancelExit">REGRESAR</button><button class="primary" id="confirmExit">CONFIRMAR SALIDA</button></div></div>
 </div></section>
 <section id="ocupacion" class="view hidden"><div class="panel"><h1>Ocupación de identificadores</h1><h2>Conos amarillos</h2><div id="yellowMap" class="gridcones"></div><h2 style="margin-top:16px">Conos anaranjados</h2><div id="orangeMap" class="gridcones"></div><hr><h2>Motocicletas</h2><div id="bikeMap" class="gridcones"></div><hr><h2>Vehículos pendientes de identificador</h2><div id="pending" class="cards"></div><hr><h2>Vehículos con salida registrada hoy</h2><div id="departed" class="cards"></div></div></section>
-<section id="historial" class="view hidden"><div class="panel"><h1>Historial de esta demostración</h1><p class="muted">Muestra los registros guardados en este navegador.</p><input id="historySearch" placeholder="Buscar por nombre o placa"><div id="historyList" class="cards" style="margin-top:12px"></div></div></section>
+<section id="historial" class="view hidden"><div class="panel"><h1>Historial de esta demostración</h1><p class="muted">Muestra los registros guardados en este navegador.</p><input id="historySearch" placeholder="Buscar por nombre o placa"><div class="actions"><button class="secondary" id="exportBackup">DESCARGAR RESPALDO</button></div><div id="historyList" class="cards" style="margin-top:12px"></div></div></section>
 </main>
 <script>
 const $=id=>document.getElementById(id);
@@ -300,6 +300,25 @@ function renderOccupancy(){let active=records.filter(r=>r.active),departed=recor
 $('pending').innerHTML=active.filter(r=>r.cono==='PENDIENTE').map(vehicleCard).join('')||'<small>No hay vehículos pendientes.</small>';$('departed').innerHTML=departed.map(vehicleCard).join('')||'<small>No hay salidas registradas hoy.</small>'}
 function renderHistory(){let q=($('historySearch').value||'').toUpperCase();$('historyList').innerHTML=records.filter(r=>r.nombre.toUpperCase().includes(q)||r.placa.includes(q)).map(vehicleCard).join('')||'<small>No se encontraron registros.</small>'}
 $('historySearch').oninput=renderHistory;
+
+$('exportBackup').onclick=()=>{
+  const backup={
+    app:'CONTROL DE ACCESO',
+    format:'ca-backup-v1',
+    exportedAt:new Date().toISOString(),
+    records:records
+  };
+  const blob=new Blob([JSON.stringify(backup,null,2)],{type:'application/json'});
+  const url=URL.createObjectURL(blob);
+  const a=document.createElement('a');
+  a.href=url;
+  a.download='respaldo_control_acceso_'+new Date().toISOString().slice(0,10)+'.json';
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(()=>URL.revokeObjectURL(url),1000);
+  alert('Respaldo descargado. Conserva este archivo fuera del teléfono.');
+};
 </script>
 <script>
 if ('serviceWorker' in navigator && location.protocol === 'https:') {
