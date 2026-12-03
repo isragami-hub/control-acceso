@@ -84,10 +84,104 @@ hr{border:0;border-top:1px solid #46515b;margin:15px 0}
 <section id="historial" class="view hidden"><div class="panel"><h1>Historial de esta demostración</h1><p class="muted">Muestra los registros guardados en este navegador.</p><input id="historySearch" placeholder="Buscar por nombre o placa"><div class="actions"><button class="secondary" id="exportBackup">DESCARGAR RESPALDO</button></div><div id="historyList" class="cards" style="margin-top:12px"></div></div></section>
 </main>
 <script>
+(async()=>{
 const $=id=>document.getElementById(id);
 if(!window.isSecureContext){$('sync').textContent='● ARCHIVO LOCAL — MICRÓFONO NO DISPONIBLE';$('httpsNote').classList.remove('hidden')}
-let records=JSON.parse(localStorage.getItem('ca_demo_records')||'[]'), selectedExit=null;
-const saveData=()=>localStorage.setItem('ca_demo_records',JSON.stringify(records));
+const DB_NAME='control-acceso-db';
+const DB_VERSION=1;
+let db=null;
+let records=[];
+let selectedExit=null;
+
+function openAccessDB(){
+ return new Promise((resolve,reject)=>{
+  const request=indexedDB.open(DB_NAME,DB_VERSION);
+  request.onupgradeneeded=()=>{
+   const database=request.result;
+   if(!database.objectStoreNames.contains('records')){
+    database.createObjectStore('records',{keyPath:'id'});
+   }
+  };
+  request.onsuccess=()=>resolve(request.result);
+  request.onerror=()=>reject(request.error||new Error('No se pudo abrir IndexedDB.'));
+ });
+}
+
+function readAllRecords(database){
+ return new Promise((resolve,reject)=>{
+  const tx=database.transaction('records','readonly');
+  const request=tx.objectStore('records').getAll();
+  request.onsuccess=()=>resolve(request.result||[]);
+  request.onerror=()=>reject(request.error||new Error('No se pudieron leer los registros.'));
+  tx.onabort=()=>reject(tx.error||new Error('Lectura de IndexedDB cancelada.'));
+ });
+}
+
+function writeAllRecords(database,list){
+ return new Promise((resolve,reject)=>{
+  const tx=database.transaction('records','readwrite');
+  const store=tx.objectStore('records');
+  store.clear();
+  list.forEach(record=>store.put(record));
+  tx.oncomplete=()=>resolve();
+  tx.onerror=()=>reject(tx.error||new Error('No se pudieron guardar los registros.'));
+  tx.onabort=()=>reject(tx.error||new Error('Guardado en IndexedDB cancelado.'));
+ });
+}
+
+async function initializeStorage(){
+ const legacyRaw=localStorage.getItem('ca_demo_records');
+ let legacyRecords=[];
+ if(legacyRaw){
+  try{
+   const parsed=JSON.parse(legacyRaw);
+   if(Array.isArray(parsed))legacyRecords=parsed;
+  }catch(error){
+   console.error('No se pudo interpretar el almacenamiento anterior:',error);
+  }
+ }
+ db=await openAccessDB();
+ const indexedRecords=await readAllRecords(db);
+ if(indexedRecords.length>0){
+  records=indexedRecords;
+  $('sync').textContent='● INDEXEDDB ACTIVO';
+  return;
+ }
+ if(legacyRecords.length>0){
+  await writeAllRecords(db,legacyRecords);
+  records=legacyRecords;
+  $('sync').textContent='● REGISTROS MIGRADOS A INDEXEDDB';
+ }else{
+  records=[];
+  $('sync').textContent='● INDEXEDDB ACTIVO';
+ }
+}
+
+async function saveData(){
+ try{
+  await writeAllRecords(db,records);
+  try{localStorage.setItem('ca_demo_records',JSON.stringify(records));}catch(error){
+   console.warn('No se pudo actualizar la copia local auxiliar:',error);
+  }
+  $('sync').textContent='● INDEXEDDB ACTIVO';
+  return true;
+ }catch(error){
+  console.error('Error guardando en IndexedDB:',error);
+  $('sync').textContent='● ERROR DE ALMACENAMIENTO';
+  alert('No se pudo guardar el cambio en la base de datos. No cierres la aplicación y vuelve a intentarlo.');
+  return false;
+ }
+}
+
+try{
+ await initializeStorage();
+}catch(error){
+ console.error('No se pudo inicializar IndexedDB:',error);
+ $('sync').textContent='● ERROR AL INICIAR ALMACENAMIENTO';
+ alert('No se pudo abrir la base de datos local. No registres entradas ni salidas. Conserva tu respaldo JSON y solicita asistencia.');
+ throw error;
+}
+
 const now=()=>new Date().toLocaleString('es-MX',{hour12:false});
 const id=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,6);
 
@@ -244,7 +338,7 @@ document.querySelectorAll('[data-mic]').forEach(btn=>{
  });
  ['pointerup','pointercancel','pointerleave'].forEach(ev=>btn.addEventListener(ev,finish));
 });
-$('saveEntry').onclick=()=>{
+$('saveEntry').onclick=async()=>{
  let fields=['direccion','motivo','nombre','identificacion','modelo'];
  for(let f of fields){
   if(!$(f).value.trim()){
@@ -282,7 +376,10 @@ $('saveEntry').onclick=()=>{
   active:true
  };
  records.unshift(data);
- saveData();
+ if(!await saveData()){
+  records.shift();
+  return;
+ }
  alert('Entrada registrada correctamente.');
  ['direccion','numeroDomicilio','motivo','nombre','identificacion','placa','modelo'].forEach(k=>$(k).value='');
   $('direccionCatalogo').value='';
@@ -294,7 +391,7 @@ function escapeHtml(s){return String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':
 $('searchExit').onclick=()=>{let q=$('searchValue').value.trim().toUpperCase(),type=$('searchType').value;if(!q){alert('Escribe un dato para buscar.');return}let hits=records.filter(r=>r.active&&(type==='cono'?r.cono.toUpperCase()===q:type==='placa'?r.placa===q:type==='letra'?r.cono===q:type==='visitante'?(r.nombre.toUpperCase().includes(q)||r.placa.includes(q)):false));$('exitResults').innerHTML='';if(!hits.length){$('exitResults').innerHTML='<div class="notice warn">No hay una entrada activa que coincida.</div>';return}hits.forEach(r=>{let d=document.createElement('div');d.className='vehicle';d.innerHTML=`<strong>${escapeHtml(formatPersonName(r.nombre))}</strong><p>${escapeHtml(r.modelo)} · Placa: ${escapeHtml(r.placa||'Sin placa')} · ${escapeHtml(r.cono)}</p><p>Entrada: ${escapeHtml(r.entry)}</p><button class="primary">SELECCIONAR</button>`;d.querySelector('button').onclick=()=>selectExit(r);$('exitResults').append(d)})};
 function selectExit(r){selectedExit=r;$('exitConfirm').classList.remove('hidden');$('exitDetails').innerHTML=`<b>${escapeHtml(formatPersonName(r.nombre))}</b><br>${escapeHtml(r.direccion)}<br>${escapeHtml(r.modelo)}<br>Placa: ${escapeHtml(r.placa||'Sin placa')}<br>Identificador: ${escapeHtml(r.cono)}<br>Entrada: ${escapeHtml(r.entry)}<br><br>¿Confirma que este vehículo está saliendo?`;$('coneCheckLabel').classList.toggle('hidden',r.tipo!=='Automóvil');$('coneRecovered').checked=false}
 $('cancelExit').onclick=()=>{$('exitConfirm').classList.add('hidden');selectedExit=null};
-$('confirmExit').onclick=()=>{if(!selectedExit)return;if(selectedExit.tipo==='Automóvil'&&selectedExit.cono!=='PENDIENTE'&&!$('coneRecovered').checked){alert('Confirma la recuperación física del cono para registrar la salida.');return}selectedExit.active=false;selectedExit.exit=now();saveData();$('exitConfirm').classList.add('hidden');$('exitResults').innerHTML='';$('searchValue').value='';selectedExit=null;alert('Salida registrada correctamente.');setTab('ocupacion')};
+$('confirmExit').onclick=async()=>{if(!selectedExit)return;if(selectedExit.tipo==='Automóvil'&&selectedExit.cono!=='PENDIENTE'&&!$('coneRecovered').checked){alert('Confirma la recuperación física del cono para registrar la salida.');return}const previousExit=selectedExit.exit;selectedExit.active=false;selectedExit.exit=now();if(!await saveData()){selectedExit.active=true;selectedExit.exit=previousExit;return;}$('exitConfirm').classList.add('hidden');$('exitResults').innerHTML='';$('searchValue').value='';selectedExit=null;alert('Salida registrada correctamente.');setTab('ocupacion')};
 function vehicleCard(r){return `<div class="vehicle"><strong>${escapeHtml(formatPersonName(r.nombre))}</strong><p>${escapeHtml(r.tipo)} · ${escapeHtml(r.modelo)}</p><p>Placa: ${escapeHtml(r.placa||'Sin placa')} · Identificador: ${escapeHtml(r.cono)}</p><small>Entrada: ${escapeHtml(r.entry)} ${r.exit?' · Salida: '+escapeHtml(r.exit):''}</small></div>`}
 function renderOccupancy(){let active=records.filter(r=>r.active),departed=records.filter(r=>!r.active&&new Date(r.exit).toDateString()===new Date().toDateString());['yellowMap','orangeMap','bikeMap'].forEach(k=>$(k).innerHTML='');for(let color of ['Amarillo','Anaranjado'])for(let n=1;n<=30;n++){let val=`${n} ${color}`,r=active.find(x=>x.cono===val),d=document.createElement('div');d.className='cone '+(color==='Amarillo'?'yellow':'orange')+(r?' occupied':'');d.textContent=n;d.title=r?`${r.nombre} — ${r.modelo}`:'Disponible';$(color==='Amarillo'?'yellowMap':'orangeMap').append(d)}for(let l of ['A','B','C','D','E']){let r=active.find(x=>x.cono===l),d=document.createElement('div');d.className='cone'+(r?' occupied':'');d.textContent=l;d.title=r?`${r.nombre} — ${r.modelo}`:'Disponible';$('bikeMap').append(d)}
 $('pending').innerHTML=active.filter(r=>r.cono==='PENDIENTE').map(vehicleCard).join('')||'<small>No hay vehículos pendientes.</small>';$('departed').innerHTML=departed.map(vehicleCard).join('')||'<small>No hay salidas registradas hoy.</small>'}
@@ -319,6 +416,8 @@ $('exportBackup').onclick=()=>{
   setTimeout(()=>URL.revokeObjectURL(url),1000);
   alert('Respaldo descargado. Conserva este archivo fuera del teléfono.');
 };
+
+})();
 </script>
 <script>
 if ('serviceWorker' in navigator && location.protocol === 'https:') {
