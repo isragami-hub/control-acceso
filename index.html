@@ -46,6 +46,7 @@ hr{border:0;border-top:1px solid #46515b;margin:15px 0}
 <label>Tipo de vehículo</label><select id="tipo"><option value="Automóvil">Automóvil</option><option value="Motocicleta">Motocicleta</option></select>
 <div id="fields">
 <div class="fieldrow"><div><label>1. Dirección *</label><input id="direccion" placeholder="Dicta o escribe calle/cerrada"></div><button class="mic" data-mic="direccion" aria-label="Mantener pulsado para dictar">🎙</button></div>
+<div id="addressSpeechResult" class="notice muted hidden" aria-live="polite"></div>
 <label for="direccionCatalogo">Seleccionar calle o cerrada (opcional)</label>
 <select id="direccionCatalogo">
 <option value="">Elegir del catálogo…</option>
@@ -323,6 +324,8 @@ sel.innerHTML='<option value="">Seleccionar cono disponible</option>';['Amarillo
 $('tipo').onchange=()=>optionsCono();optionsCono();
 document.querySelectorAll('[data-mic]').forEach(btn=>{
  let rec=null,active=false,permissionStream=null;
+ let addressCandidates=[];
+ let addressInterim='';
  const finish=()=>{if(!active)return;active=false;btn.textContent='🎙';btn.style.background='';try{rec&&rec.stop()}catch(e){};if(permissionStream){permissionStream.getTracks().forEach(t=>t.stop());permissionStream=null}};
  btn.addEventListener('pointerdown',async e=>{
   e.preventDefault();
@@ -334,9 +337,25 @@ document.querySelectorAll('[data-mic]').forEach(btn=>{
    // Request permission, then release the raw stream before SpeechRecognition opens its own audio capture.
    permissionStream=await navigator.mediaDevices.getUserMedia({audio:true});
    permissionStream.getTracks().forEach(t=>t.stop());permissionStream=null;
-   rec=new SR();rec.lang='es-MX';rec.interimResults=false;rec.continuous=false;
+   rec=new SR();rec.lang='es-MX';rec.interimResults=true;rec.continuous=false;rec.maxAlternatives=5;
+   addressCandidates=[];
+   addressInterim='';
    rec.onresult=ev=>{
-    const val=ev.results[0][0].transcript;
+    if(btn.dataset.mic==='direccion'){
+     addressInterim='';
+     for(let i=ev.resultIndex;i<ev.results.length;i++){
+      const result=ev.results[i];
+      const alternatives=[];
+      for(let j=0;j<result.length;j++){
+       const transcript=String(result[j].transcript||'').trim();
+       if(transcript)alternatives.push(transcript);
+      }
+      if(result.isFinal)addressCandidates.push(...alternatives);
+      else if(alternatives.length)addressInterim=alternatives[0];
+     }
+     return;
+    }
+    const val=ev.results[ev.resultIndex]?.[0]?.transcript || ev.results[0][0].transcript;
     if(btn.dataset.mic==='cono'){
      const parsed=parseConeSpeech(val);
      if(parsed.kind==='pending'){
@@ -360,14 +379,40 @@ document.querySelectorAll('[data-mic]').forEach(btn=>{
      $('cono').value=choice;
      return;
     }
-    if(btn.dataset.mic==='direccion'){
-     $('direccion').value=normalizeAddressDictation(val);
-    }else{
-     $(btn.dataset.mic).value=btn.dataset.mic==='placa'?val.toUpperCase().replace(/\s+/g,'').replace(/[^A-Z0-9-]/g,''):val;
-    }
+    $(btn.dataset.mic).value=btn.dataset.mic==='placa'?val.toUpperCase().replace(/\s+/g,'').replace(/[^A-Z0-9-]/g,''):val;
    };
    rec.onerror=ev=>{if(ev.error==='not-allowed')alert('Permiso de micrófono o reconocimiento de voz denegado. Revisa los permisos del sitio.');else if(ev.error==='service-not-allowed'||ev.error==='network')alert('El servicio de reconocimiento de voz no está disponible. Comprueba Internet y vuelve a intentar.');};
-   rec.onend=()=>{active=false;btn.textContent='🎙';btn.style.background='';if(permissionStream){permissionStream.getTracks().forEach(t=>t.stop());permissionStream=null}};
+   rec.onend=()=>{
+    if(btn.dataset.mic==='direccion'){
+     const candidates=[...new Set(addressCandidates.map(x=>x.trim()).filter(Boolean))];
+     const score=text=>{
+      const split=splitAddressAndHouseNumber(text);
+      const official=matchOfficialAddress(split.street);
+      return (official?1000+official.length:0)+(split.number?100:0)+Math.min(text.length,80)/100;
+     };
+     candidates.sort((a,b)=>score(b)-score(a));
+     const recognized=candidates[0]||addressInterim||'';
+     const status=$('addressSpeechResult');
+     if(recognized){
+      const split=splitAddressAndHouseNumber(recognized);
+      const official=matchOfficialAddress(split.street);
+      if(split.number)$('numeroDomicilio').value=split.number;
+      $('direccion').value=official||split.street||recognized;
+      $('direccionCatalogo').value=official||'';
+      if(status){
+       status.textContent='Dictado recibido: '+recognized;
+       status.classList.remove('hidden');
+      }
+     }else if(status){
+      status.textContent='No se recibió texto del dictado. Intenta nuevamente.';
+      status.classList.remove('hidden');
+     }
+    }
+    active=false;
+    btn.textContent='🎙';
+    btn.style.background='';
+    if(permissionStream){permissionStream.getTracks().forEach(t=>t.stop());permissionStream=null}
+   };
    active=true;btn.textContent='■';btn.style.background='#b54b42';rec.start();
   }catch(err){if(err.name==='NotAllowedError')alert('No se concedió permiso para usar el micrófono. Autorízalo para este sitio en Chrome.');else alert('No se pudo activar el micrófono: '+err.message);if(permissionStream){permissionStream.getTracks().forEach(t=>t.stop());permissionStream=null}}
  });
