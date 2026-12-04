@@ -46,6 +46,7 @@ hr{border:0;border-top:1px solid #46515b;margin:15px 0}
 <label>Tipo de vehículo</label><select id="tipo"><option value="Automóvil">Automóvil</option><option value="Motocicleta">Motocicleta</option></select>
 <div id="fields">
 <div class="fieldrow"><div><label>1. Dirección *</label><input id="direccion" placeholder="Dicta o escribe calle/cerrada"></div><button class="mic" data-mic="direccion" aria-label="Mantener pulsado para dictar">🎙</button></div>
+<div class="muted" style="font-size:12px;margin-top:6px">Puedes decir la calle seguida del número, por ejemplo: «Iztaccíhuatl veinte» o «Iztaccíhuatl número veinte».</div>
 <div id="addressSpeechResult" class="notice muted hidden" aria-live="polite"></div>
 <label for="direccionCatalogo">Seleccionar calle o cerrada (opcional)</label>
 <select id="direccionCatalogo">
@@ -233,22 +234,25 @@ function splitAddressAndHouseNumber(text){
  const raw=String(text||'').trim();
  if(!raw)return {street:'',number:null};
 
+ // Acepta números dictados con o sin la palabra opcional "número".
  const digitMatch=raw.match(/(?:^|\s)(\d{1,5})\s*$/);
  if(digitMatch){
-  return {
-   street:raw.slice(0,digitMatch.index).replace(/[,\s]+$/,'').trim(),
-   number:digitMatch[1]
-  };
+  const street=raw.slice(0,digitMatch.index).replace(/[,\s]+$/,'').trim()
+   .replace(/\b(?:n[uú]mero|num|domicilio)\s*$/i,'').trim();
+  return {street,number:digitMatch[1]};
  }
 
  const tokens=raw.split(/\s+/);
- const lastToken=normalizeSpeech(tokens[tokens.length-1]||'').replace(/[^a-z0-9]/g,'');
- const number=parseSpanishNumber(lastToken);
- if(number!==null && number>=1 && number<=99999){
-  return {
-   street:tokens.slice(0,-1).join(' ').replace(/[,\s]+$/,'').trim(),
-   number:String(number)
-  };
+ // Prueba el último término y, si el reconocimiento insertó "número",
+ // también el término anterior. La palabra "número" nunca es obligatoria.
+ for(let cut=tokens.length-1;cut>=Math.max(0,tokens.length-3);cut--){
+  const candidate=tokens.slice(cut).join(' ');
+  const number=parseSpanishNumber(candidate);
+  if(number!==null && number>=1 && number<=99999){
+   const street=tokens.slice(0,cut).join(' ')
+    .replace(/\b(?:n[uú]mero|num|domicilio)\s*$/i,'').replace(/[,\s]+$/,'').trim();
+   if(street)return {street,number:String(number)};
+  }
  }
  return {street:raw,number:null};
 }
@@ -276,11 +280,11 @@ $('direccionCatalogo').onchange=()=>{
 
 function parseSpanishNumber(text){
  const normalized=normalizeSpeech(text);
- const tokens=normalized.split(/[^a-z0-9]+/).filter(Boolean);
+ const tokens=normalized.split(/[^a-z0-9]+/).filter(Boolean).filter(token=>!['numero','num','domicilio','casa'].includes(token));
  const words={
   uno:1,un:1,una:1,dos:2,tres:3,cuatro:4,cinco:5,seis:6,siete:7,ocho:8,nueve:9,
   diez:10,once:11,doce:12,trece:13,catorce:14,quince:15,
-  dieciseis:16,diecisiete:17,dieciocho:18,diecinueve:19,veinte:20,
+  dieciseis:16,diecisiete:17,dieciocho:18,diecinueve:19,veinte:20,vente:20,viente:20,
   veintiuno:21,veintiun:21,veintiuna:21,veintidos:22,veintitres:23,
   veinticuatro:24,veinticinco:25,veintiseis:26,veintisiete:27,
   veintiocho:28,veintinueve:29,treinta:30
