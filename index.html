@@ -214,7 +214,7 @@ const addressCatalog = [
  {name:'Nardos',aliases:['nardos']},
  {name:'Callejón Lirios',aliases:['callejon lirios','callejon de los lirios','lirios']},
  {name:'Parque Popocatépetl',aliases:['parque popocatepetl','popocatepetl','popocatepel','popo']},
- {name:'Parque Iztaccíhuatl',aliases:['parque iztaccihuatl','iztacihuatl','icstacihual','ixtacihual','ista','icsta iztlacihuatl']},
+ {name:'Parque Iztaccíhuatl',aliases:['parque iztaccihuatl','iztaccihuatl','iztacihuatl','iztacihual','iztaccihual','ixtacihuatl','ixtacihual','icstacihual','icstacihuatl','ista','icsta iztlacihuatl']},
  {name:'Callejón Azaleas',aliases:['callejon azaleas','azaleas','asaleas','azalias','nasales','callejones alias','asalías','callejon asalías','callejona alias','callejon de azaleas','callejon de asaleas','callejon de azalias','callejon de asalías','callejon de las azaleas','callejon nasales','callejon de nasales','callejona azalias','callejóndas alias','callejon alias','callejon de azalia','callejon azalia','callejon nazalia','callejon de nazalia','callejon de las sales','callejon de las alias','callejon las alias','callejon de alias']},
  {name:'2da. Cerrada de Volcanes',aliases:['2da cerrada de volcanes','segunda cerrada de volcanes','segunda de volcanes']}
 ];
@@ -225,14 +225,66 @@ function matchOfficialAddress(text){
   .sort((a,b)=>b.alias.length-a.alias.length);
  return matches.length?matches[0].name:null;
 }
+
+// Separa un número al final del dictado, aunque el nombre de la calle
+// no coincida exactamente con el catálogo.
+function splitAddressAndHouseNumber(text){
+ const raw=String(text||'').trim();
+ if(!raw)return {street:'',number:null};
+
+ const digitMatch=raw.match(/(?:^|\s)(\d{1,5})\s*$/);
+ if(digitMatch){
+  const street=raw.slice(0,digitMatch.index).trim();
+  return {street,number:digitMatch[1]};
+ }
+
+ const tokens=raw.split(/\s+/);
+ const numberWords=new Set([
+  'uno','un','una','dos','tres','cuatro','cinco','seis','siete','ocho','nueve',
+  'diez','once','doce','trece','catorce','quince','dieciseis','diecisiete',
+  'dieciocho','diecinueve','veinte','veintiuno','veintiun','veintiuna',
+  'veintidos','veintitres','veinticuatro','veinticinco','veintiseis',
+  'veintisiete','veintiocho','veintinueve','treinta'
+ ]);
+ const last=normalizeSpeech(tokens[tokens.length-1]||'');
+ if(numberWords.has(last)){
+  const number=parseSpanishNumber(last);
+  return {street:tokens.slice(0,-1).join(' ').trim(),number:number?String(number):null};
+ }
+
+ if(tokens.length>=3){
+  const suffix=tokens.slice(-3);
+  const first=normalizeSpeech(suffix[0]);
+  const middle=normalizeSpeech(suffix[1]);
+  const lastWord=normalizeSpeech(suffix[2]);
+  if((first==='veinte'||first==='veinti') && middle==='y' && numberWords.has(lastWord)){
+   const number=parseSpanishNumber(suffix.join(' '));
+   if(number){
+    return {street:tokens.slice(0,-3).join(' ').trim(),number:String(number)};
+   }
+  }
+ }
+ return {street:raw,number:null};
+}
+
 function normalizeAddressDictation(text){
- const official=matchOfficialAddress(text);
- if(!official)return text;
- const normalized=normalizeSpeech(text);
- const numberMatch=normalized.match(/\b(?:numero|num|casa)?\s*(\d{1,5})\b/);
- if(numberMatch && !$('numeroDomicilio').value)$('numeroDomicilio').value=numberMatch[1];
- $('direccionCatalogo').value=official;
- return official;
+ const split=splitAddressAndHouseNumber(text);
+ const streetText=split.street||String(text||'').trim();
+
+ if(split.number && !$('numeroDomicilio').value){
+  $('numeroDomicilio').value=split.number;
+ }
+
+ const official=matchOfficialAddress(streetText);
+ if(official){
+  $('direccionCatalogo').value=official;
+  return official;
+ }
+
+ // Si no coincide con el catálogo, conserva el nombre dictado,
+ // pero deja el número separado en su propio campo.
+ $('direccionCatalogo').value='';
+ return streetText;
 }
 $('direccionCatalogo').onchange=()=>{
  if($('direccionCatalogo').value)$('direccion').value=$('direccionCatalogo').value;
