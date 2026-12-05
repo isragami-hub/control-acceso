@@ -67,6 +67,8 @@ hr{border:0;border-top:1px solid #46515b;margin:15px 0}
 <div class="fieldrow"><div><label>3. Nombre completo o razón social *</label><input id="nombre"></div><button class="mic" data-mic="nombre">🎙</button></div>
 <div class="fieldrow"><div><label>4. Identificación *</label><input id="identificacion" placeholder="INE, licencia, pasaporte..."></div><button class="mic" data-mic="identificacion">🎙</button></div>
 <div class="fieldrow"><div><label>5. Cono / identificador</label><select id="cono"></select></div><button class="mic" data-mic="cono" aria-label="Mantener pulsado para dictar cono">🎙</button></div>
+<div id="coneHelp" class="muted" style="font-size:12px;margin-top:6px">Automóviles: di el número y color. Motocicletas: di «letra A», «letra B», «letra C», «letra D» o «letra E».</div>
+<div id="coneSpeechResult" class="notice muted hidden" aria-live="polite"></div>
 <div class="fieldrow"><div><label>6. Placa</label><input id="placa" placeholder="Opcional"></div><button class="mic" data-mic="placa">🎙</button></div>
 <div class="fieldrow"><div><label>7. Modelo *</label><input id="modelo" placeholder="Ej. Automóvil Nissan Versa rojo"></div><button class="mic" data-mic="modelo">🎙</button></div>
 <div class="fieldrow"><div><label>8. Comentarios</label><input id="comentarios" value="Sin comentarios"></div><button class="mic" data-mic="comentarios">🎙</button></div>
@@ -313,23 +315,63 @@ function parseSpanishNumber(text){
 function parseConeSpeech(text){
  const normalized=normalizeSpeech(text);
  if(/\b(pendiente|sin cono|sin letra)\b/.test(normalized))return {kind:'pending'};
- if(/\b(no aplica|n a|ene a)\b/.test(normalized))return {kind:'na'};
- const hasYellow=/\b(amarillo|amarilla)\b/.test(normalized);
- const hasOrange=/\b(anaranjado|anaranjada|naranja)\b/.test(normalized);
+ const hasYellow=/\b(amarillo|amarilla|amarillos|amarillas)\b/.test(normalized);
+ const hasOrange=/\b(anaranjado|anaranjada|anaranjados|anaranjadas|naranja|naranjas)\b/.test(normalized);
  if(hasYellow===hasOrange)return {kind:'invalid'};
  const number=parseSpanishNumber(normalized);
  if(!number||number<1||number>30)return {kind:'invalid'};
  return {kind:'cone',number,color:hasYellow?'Amarillo':'Anaranjado'};
 }
+function parseMotorcycleLetter(text){
+ const normalized=normalizeSpeech(text).replace(/[^a-z0-9 ]/g,' ').replace(/\s+/g,' ').trim();
+ if(/\b(pendiente|sin letra)\b/.test(normalized))return {kind:'pending'};
+ const words={a:'A',ah:'A',ha:'A',b:'B',be:'B',ve:'B',v:'B',c:'C',ce:'C',se:'C',d:'D',de:'D',e:'E',eh:'E'};
+ const tokens=normalized.split(' ').filter(Boolean);
+ let spoken='';
+ const marker=tokens.findIndex(t=>t==='letra');
+ if(marker>=0 && tokens[marker+1])spoken=tokens[marker+1];
+ else if(tokens[0]==='la' && tokens[1])spoken=tokens[1];
+ else if(tokens.length===1)spoken=tokens[0];
+ else if(tokens.length===2 && tokens[0]==='es')spoken=tokens[1];
+ const letter=words[spoken]||null;
+ return letter?{kind:'letter',letter}:{kind:'invalid'};
+}
 function setTab(tab){document.querySelectorAll('.view').forEach(x=>x.classList.toggle('hidden',x.id!==tab));document.querySelectorAll('.nav button').forEach(x=>x.classList.toggle('active',x.dataset.tab===tab));if(tab==='ocupacion')renderOccupancy();if(tab==='historial')renderHistory()}
 document.querySelectorAll('.nav button').forEach(b=>b.onclick=()=>setTab(b.dataset.tab));
-function optionsCono(){let t=$('tipo').value,sel=$('cono');sel.innerHTML='';if(t==='Motocicleta'){sel.innerHTML='<option value="N/A">N/A — Motocicleta</option><option value="PENDIENTE">Sin letra disponible — pendiente</option>';return}
-sel.innerHTML='<option value="">Seleccionar cono disponible</option>';['Amarillo','Anaranjado'].forEach(color=>{for(let n=1;n<=30;n++){let occupied=records.some(r=>r.active&&r.cono===`${n} ${color}`);let o=document.createElement('option');o.value=`${n} ${color}`;o.textContent=`${n} ${color}${occupied?' — ocupado':''}`;o.disabled=occupied;sel.append(o)}});sel.add(new Option('PENDIENTE — sin cono disponible','PENDIENTE'))}
-$('tipo').onchange=()=>optionsCono();optionsCono();
+function optionsCono(){
+ const t=$('tipo').value,sel=$('cono');
+ sel.innerHTML='';
+ if(t==='Motocicleta'){
+  sel.add(new Option('Seleccionar letra disponible',''));
+  for(const letter of ['A','B','C','D','E']){
+   const occupied=records.some(r=>r.active&&r.cono===letter);
+   const option=new Option(`Letra ${letter}${occupied?' — ocupada':''}`,letter);
+   option.disabled=occupied;
+   sel.add(option);
+  }
+  sel.add(new Option('PENDIENTE — sin letra disponible','PENDIENTE'));
+  $('coneHelp').textContent='Motocicletas: di «letra A», «letra B», «letra C», «letra D» o «letra E». También puedes seleccionar la letra manualmente.';
+  return;
+ }
+ sel.add(new Option('Seleccionar cono disponible',''));
+ ['Amarillo','Anaranjado'].forEach(color=>{
+  for(let n=1;n<=30;n++){
+   const occupied=records.some(r=>r.active&&r.cono===`${n} ${color}`);
+   const option=new Option(`${n} ${color}${occupied?' — ocupado':''}`,`${n} ${color}`);
+   option.disabled=occupied;
+   sel.add(option);
+  }
+ });
+ sel.add(new Option('PENDIENTE — sin cono disponible','PENDIENTE'));
+ $('coneHelp').textContent='Automóviles: di el número y color, por ejemplo «cinco amarillo», «25 anaranjado» o «veinte y cinco amarillo». También puedes seleccionar manualmente.';
+}
+$('tipo').onchange=()=>{$('coneSpeechResult').classList.add('hidden');optionsCono()};optionsCono();
 document.querySelectorAll('[data-mic]').forEach(btn=>{
  let rec=null,active=false,permissionStream=null,stopTimer=null;
  let addressCandidates=[];
  let addressInterim='';
+ let coneCandidates=[];
+ let recognitionError='';
  const finish=(delay=650)=>{
   if(!active)return;
   if(stopTimer)clearTimeout(stopTimer);
@@ -352,6 +394,8 @@ document.querySelectorAll('[data-mic]').forEach(btn=>{
    rec=new SR();rec.lang='es-MX';rec.interimResults=true;rec.continuous=false;rec.maxAlternatives=5;
    addressCandidates=[];
    addressInterim='';
+   coneCandidates=[];
+   recognitionError='';
    rec.onresult=ev=>{
     if(btn.dataset.mic==='direccion'){
      addressInterim='';
@@ -369,35 +413,70 @@ document.querySelectorAll('[data-mic]').forEach(btn=>{
      }
      return;
     }
-    const val=ev.results[ev.resultIndex]?.[0]?.transcript || ev.results[0][0].transcript;
     if(btn.dataset.mic==='cono'){
-     const parsed=parseConeSpeech(val);
-     if(parsed.kind==='pending'){
-      $('cono').value='PENDIENTE';
-      if($('cono').value!=='PENDIENTE')alert('La opción pendiente no está disponible para esta selección.');
-      return;
+     for(let i=ev.resultIndex;i<ev.results.length;i++){
+      const result=ev.results[i];
+      for(let j=0;j<result.length;j++){
+       const transcript=String(result[j].transcript||'').trim();
+       if(transcript)coneCandidates.push({text:transcript,isFinal:!!result.isFinal,alternative:j});
+      }
      }
-     if(parsed.kind==='na'){
-      $('cono').value='N/A';
-      if($('cono').value!=='N/A')alert('N/A solo corresponde a motocicletas.');
-      return;
-     }
-     if(!parsed.number||!parsed.color){
-      alert('No pude identificar con claridad el número y el color. Di, por ejemplo: «cinco amarillo», «veinte y cinco anaranjado» o «25 amarillo».');
-      return;
-     }
-     const choice=`${parsed.number} ${parsed.color}`;
-     const option=[...$('cono').options].find(o=>o.value===choice);
-     if(!option){alert('Ese identificador no corresponde al tipo de vehículo seleccionado.');return;}
-     if(option.disabled){alert(`El cono ${choice} está ocupado. Di otro cono disponible.`);return;}
-     $('cono').value=choice;
      return;
     }
+    const val=ev.results[ev.resultIndex]?.[0]?.transcript || ev.results[0][0].transcript;
     $(btn.dataset.mic).value=btn.dataset.mic==='placa'?val.toUpperCase().replace(/\s+/g,'').replace(/[^A-Z0-9-]/g,''):val;
    };
-   rec.onerror=ev=>{if(ev.error==='not-allowed')alert('Permiso de micrófono o reconocimiento de voz denegado. Revisa los permisos del sitio.');else if(ev.error==='service-not-allowed'||ev.error==='network')alert('El servicio de reconocimiento de voz no está disponible. Comprueba Internet y vuelve a intentar.');};
+   rec.onerror=ev=>{
+    recognitionError=ev.error||'';
+    if(btn.dataset.mic==='cono')return;
+    if(ev.error==='not-allowed')alert('Permiso de micrófono o reconocimiento de voz denegado. Revisa los permisos del sitio.');
+    else if(ev.error==='service-not-allowed'||ev.error==='network')alert('El servicio de reconocimiento de voz no está disponible. Comprueba Internet y vuelve a intentar.');
+   };
    rec.onend=()=>{
     if(stopTimer){clearTimeout(stopTimer);stopTimer=null;}
+    if(btn.dataset.mic==='cono'){
+     const status=$('coneSpeechResult');
+     const show=(message,isWarning=false)=>{
+      status.textContent=message;
+      status.classList.remove('hidden','ok','warn');
+      status.classList.add(isWarning?'warn':'ok');
+     };
+     if(recognitionError){
+      const messages={
+       'not-allowed':'No se concedió permiso para el micrófono. Revisa los permisos de Chrome.',
+       'no-speech':'No se detectó voz. Mantén pulsado el micrófono mientras dices el identificador.',
+       'network':'El servicio de reconocimiento no está disponible. Comprueba la conexión a Internet.',
+       'service-not-allowed':'El navegador no permitió utilizar el servicio de reconocimiento.'
+      };
+      show(messages[recognitionError]||'No se pudo completar el reconocimiento. Intenta nuevamente.',true);
+     }else{
+      const unique=[...new Map(coneCandidates.map(item=>[normalizeSpeech(item.text),item])).values()];
+      unique.sort((a,b)=>(Number(b.isFinal)-Number(a.isFinal))||(a.alternative-b.alternative));
+      const motorcycle=$('tipo').value==='Motocicleta';
+      let parsed=null,recognized='';
+      for(const candidate of unique){
+       const result=motorcycle?parseMotorcycleLetter(candidate.text):parseConeSpeech(candidate.text);
+       if(result.kind!=='invalid'){parsed=result;recognized=candidate.text;break;}
+      }
+      if(!parsed){
+       show(motorcycle?'No pude identificar la letra. Di claramente «letra A», «letra B», «letra C», «letra D» o «letra E».':'No pude identificar el número y el color. Di, por ejemplo, «cinco amarillo» o «25 anaranjado».',true);
+      }else if(parsed.kind==='pending'){
+       $('cono').value='PENDIENTE';
+       show('Identificador pendiente seleccionado.');
+      }else{
+       const choice=motorcycle?parsed.letter:`${parsed.number} ${parsed.color}`;
+       const option=[...$('cono').options].find(o=>o.value===choice);
+       if(!option){
+        show(`El identificador ${choice} no corresponde al tipo de vehículo seleccionado.`,true);
+       }else if(option.disabled){
+        show(`El identificador ${choice} ya está ocupado. Selecciona otro.`,true);
+       }else{
+        $('cono').value=choice;
+        show(`Identificador reconocido: ${choice}. Dictado: ${recognized}`);
+       }
+      }
+     }
+    }
     if(btn.dataset.mic==='direccion'){
      const candidates=[...new Set([...addressCandidates,addressInterim].map(x=>String(x||'').trim()).filter(Boolean))];
      const score=text=>{
@@ -449,8 +528,8 @@ $('saveEntry').onclick=async()=>{
  const cono=$('cono').value;
  if(!cono){alert('Selecciona un cono o identificador.');return;}
  if(tipo==='Automóvil'&&cono==='N/A'){alert('Selecciona un cono o PENDIENTE.');return;}
- if(tipo==='Motocicleta'&&cono!=='N/A'&&cono!=='PENDIENTE'){
-  alert('Para motocicleta, el identificador debe ser N/A o PENDIENTE.');
+ if(tipo==='Motocicleta'&&cono!=='PENDIENTE'&&!['A','B','C','D','E'].includes(cono)){
+  alert('Para motocicleta, selecciona una letra disponible de la A a la E o marca PENDIENTE.');
   return;
  }
  if(cono!=='PENDIENTE'&&cono!=='N/A'&&records.some(r=>r.active&&r.cono===cono)){
