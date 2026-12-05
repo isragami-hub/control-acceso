@@ -565,7 +565,62 @@ $('saveEntry').onclick=async()=>{
  setTab('ocupacion');
 };
 function escapeHtml(s){return String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
-$('searchExit').onclick=()=>{let q=$('searchValue').value.trim().toUpperCase(),type=$('searchType').value;if(!q){alert('Escribe un dato para buscar.');return}let hits=records.filter(r=>r.active&&(type==='cono'?r.cono.toUpperCase()===q:type==='placa'?r.placa===q:type==='letra'?r.cono===q:type==='visitante'?(r.nombre.toUpperCase().includes(q)||r.placa.includes(q)):false));$('exitResults').innerHTML='';if(!hits.length){$('exitResults').innerHTML='<div class="notice warn">No hay una entrada activa que coincida.</div>';return}hits.forEach(r=>{let d=document.createElement('div');d.className='vehicle';d.innerHTML=`<strong>${escapeHtml(formatPersonName(r.nombre))}</strong><p>${escapeHtml(r.modelo)} · Placa: ${escapeHtml(r.placa||'Sin placa')} · ${escapeHtml(r.cono)}</p><p>Entrada: ${escapeHtml(r.entry)}</p><button class="primary">SELECCIONAR</button>`;d.querySelector('button').onclick=()=>selectExit(r);$('exitResults').append(d)})};
+$('searchExit').onclick=()=>{
+ const raw=$('searchValue').value.trim();
+ const type=$('searchType').value;
+ if(!raw){
+  alert('Escribe un dato para buscar.');
+  return;
+ }
+
+ let normalizedQuery='';
+ if(type==='cono'){
+  const parsed=parseConeSpeech(raw);
+  if(parsed.kind!=='cone'){
+   $('exitResults').innerHTML='<div class="notice warn">No pude interpretar el cono. Escribe o dicta, por ejemplo: «6 amarillo» o «25 anaranjado».</div>';
+   return;
+  }
+  normalizedQuery=`${parsed.number} ${parsed.color}`.toLocaleUpperCase('es-MX');
+ }else if(type==='letra'){
+  const parsed=parseMotorcycleLetter(raw);
+  if(parsed.kind!=='letter'){
+   $('exitResults').innerHTML='<div class="notice warn">No pude interpretar la letra. Escribe o dicta «letra C», por ejemplo.</div>';
+   return;
+  }
+  normalizedQuery=parsed.letter;
+ }else if(type==='placa'){
+  normalizedQuery=raw.toLocaleUpperCase('es-MX').replace(/\s+/g,'').replace(/[^A-Z0-9-]/g,'');
+ }else{
+  normalizedQuery=raw.toLocaleUpperCase('es-MX');
+ }
+
+ const hits=records.filter(r=>{
+  if(!r || !r.active)return false;
+  const cone=String(r.cono||'').trim().replace(/\s+/g,' ').toLocaleUpperCase('es-MX');
+  const plate=String(r.placa||'').toLocaleUpperCase('es-MX').replace(/\s+/g,'').replace(/[^A-Z0-9-]/g,'');
+  const name=String(r.nombre||'').toLocaleUpperCase('es-MX');
+  if(type==='cono')return cone===normalizedQuery;
+  if(type==='letra')return cone===normalizedQuery;
+  if(type==='placa')return plate===normalizedQuery;
+  if(type==='visitante')return name.includes(normalizedQuery)||plate.includes(normalizedQuery);
+  return false;
+ });
+
+ $('exitResults').innerHTML='';
+ $('exitConfirm').classList.add('hidden');
+ selectedExit=null;
+ if(!hits.length){
+  $('exitResults').innerHTML='<div class="notice warn">No hay una entrada activa que coincida.</div>';
+  return;
+ }
+ hits.forEach(r=>{
+  const d=document.createElement('div');
+  d.className='vehicle';
+  d.innerHTML=`<strong>${escapeHtml(formatPersonName(r.nombre||''))}</strong><p>${escapeHtml(r.modelo||'')} · Placa: ${escapeHtml(r.placa||'Sin placa')} · ${escapeHtml(r.cono||'Sin identificador')}</p><p>Entrada: ${escapeHtml(r.entry||'')}</p><button class="primary">SELECCIONAR</button>`;
+  d.querySelector('button').onclick=()=>selectExit(r);
+  $('exitResults').append(d);
+ });
+};
 function selectExit(r){selectedExit=r;$('exitConfirm').classList.remove('hidden');$('exitDetails').innerHTML=`<b>${escapeHtml(formatPersonName(r.nombre))}</b><br>${escapeHtml(r.direccion)}<br>${escapeHtml(r.modelo)}<br>Placa: ${escapeHtml(r.placa||'Sin placa')}<br>Identificador: ${escapeHtml(r.cono)}<br>Entrada: ${escapeHtml(r.entry)}<br><br>¿Confirma que este vehículo está saliendo?`;$('coneCheckLabel').classList.toggle('hidden',r.tipo!=='Automóvil');$('coneRecovered').checked=false}
 $('cancelExit').onclick=()=>{$('exitConfirm').classList.add('hidden');selectedExit=null};
 $('confirmExit').onclick=async()=>{if(!selectedExit)return;if(selectedExit.tipo==='Automóvil'&&selectedExit.cono!=='PENDIENTE'&&!$('coneRecovered').checked){alert('Confirma la recuperación física del cono para registrar la salida.');return}const previousExit=selectedExit.exit;selectedExit.active=false;selectedExit.exit=now();if(!await saveData()){selectedExit.active=true;selectedExit.exit=previousExit;return;}$('exitConfirm').classList.add('hidden');$('exitResults').innerHTML='';$('searchValue').value='';selectedExit=null;alert('Salida registrada correctamente.');setTab('ocupacion')};
