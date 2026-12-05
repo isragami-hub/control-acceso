@@ -46,7 +46,7 @@ hr{border:0;border-top:1px solid #46515b;margin:15px 0}
 <label>Tipo de vehículo</label><select id="tipo"><option value="Automóvil">Automóvil</option><option value="Motocicleta">Motocicleta</option></select>
 <div id="fields">
 <div class="fieldrow"><div><label>1. Dirección *</label><input id="direccion" placeholder="Dicta o escribe calle/cerrada"></div><button class="mic" data-mic="direccion" aria-label="Mantener pulsado para dictar">🎙</button></div>
-<div class="muted" style="font-size:12px;margin-top:6px">Puedes decir la calle seguida del número, por ejemplo: «Iztaccíhuatl veinte», «Ixta veinte» o «Iztaccíhuatl número veinte». Mantén pulsado el micrófono hasta terminar de hablar.</div>
+<div class="muted" style="font-size:12px;margin-top:6px">Puedes decir la calle seguida del número, por ejemplo: «Parque Iztaccíhuatl veinte» (pronuncia: «Parque Is-ta-sí-huatl veinte») o «Ixta veinte». Mantén pulsado el micrófono hasta terminar de hablar.</div>
 <div id="addressSpeechResult" class="notice muted hidden" aria-live="polite"></div>
 <label for="direccionCatalogo">Seleccionar calle o cerrada (opcional)</label>
 <select id="direccionCatalogo">
@@ -216,7 +216,7 @@ const addressCatalog = [
  {name:'Nardos',aliases:['nardos']},
  {name:'Callejón Lirios',aliases:['callejon lirios','callejon de los lirios','lirios']},
  {name:'Parque Popocatépetl',aliases:['parque popocatepetl','popocatepetl','popocatepel','popo']},
- {name:'Parque Iztaccíhuatl',aliases:['parque iztaccihuatl','iztaccihuatl','iztacihuatl','iztacihual','iztlacihuatl','iztlacihual','icztlacihuatl','icztlacihual','icstacihuatl','icstacihual','ixtacihuatl','ixtacihual','istacihuatl','istacihual','iztacihuat','ixtacihuat','ixta cihuatl','ista cihuatl','ixta','ista','izta','icsta iztlacihuatl']},
+ {name:'Parque Iztaccíhuatl',aliases:['parque iztaccihuatl','parque iztacihuatl','parque iztacihual','parque iztlacihuatl','parque iztlacihual','parque ixtacihuatl','parque ixtacihual','parque istacihuatl','parque istacihual','parque iztacihuat','parque ixtacihuat','parque ixta cihuatl','parque ista cihuatl','parque ixta','parque ista','parque izta','por que estas igual','porque estas igual','parque estas igual','iztaccihuatl','iztacihuatl','iztacihual','iztlacihuatl','iztlacihual','icztlacihuatl','icztlacihual','icstacihuatl','icstacihual','ixtacihuatl','ixtacihual','istacihuatl','istacihual','iztacihuat','ixtacihuat','ixta cihuatl','ista cihuatl','ixta','ista','izta','icsta iztlacihuatl']},
  {name:'Callejón Azaleas',aliases:['callejon azaleas','azaleas','asaleas','azalias','nasales','callejones alias','asalías','callejon asalías','callejona alias','callejon de azaleas','callejon de asaleas','callejon de azalias','callejon de asalías','callejon de las azaleas','callejon nasales','callejon de nasales','callejona azalias','callejóndas alias','callejon alias','callejon de azalia','callejon azalia','callejon nazalia','callejon de nazalia','callejon de las sales','callejon de las alias','callejon las alias','callejon de alias']},
  {name:'2da. Cerrada de Volcanes',aliases:['2da cerrada de volcanes','segunda cerrada de volcanes','segunda de volcanes']}
 ];
