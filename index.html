@@ -112,6 +112,11 @@ hr{border:0;border-top:1px solid #46515b;margin:15px 0}
   <p class="muted">Solo el administrador principal puede aprobar dispositivos nuevos.</p>
   <button class="secondary" id="refreshDevices">ACTUALIZAR DISPOSITIVOS</button>
   <div id="deviceList" class="cards" style="margin-top:10px"></div>
+  <hr>
+  <h2>Limpieza de registros de prueba</h2>
+  <p class="muted">Elimina únicamente los 13 registros de prueba identificados. No afecta otros registros locales.</p>
+  <button class="danger" id="removeTestRecords">ELIMINAR 13 REGISTROS DE PRUEBA DEL TELÉFONO</button>
+  <div id="localCleanupReport" class="notice hidden" aria-live="polite"></div>
 </div>
 <div id="syncReport" class="notice hidden" aria-live="polite"></div>
 <div id="historyList" class="cards" style="margin-top:12px"></div></div></section>
@@ -879,6 +884,50 @@ $('loginButton').onclick=async()=>{
  }catch(error){showAuthMessage('No se pudo iniciar sesión: '+error.message,true);}
  finally{$('loginButton').disabled=false;$('loginButton').textContent='INICIAR SESIÓN';}
 };
+
+const TEST_RECORD_IDS = [
+ 'mx6o7k0cqpi9','mx6on9mzxda0','mx6phhfx7y8m','mx6pm7nrb2cp',
+ 'mx6tcax2rtgh','mx7t6nmjbxp4','mxanw8jwgtqp','mxanznulvhqs',
+ 'mxao2g60aaat','mxao7b7nvj4u','mxapesvt2wmf','mxapzznvotgg',
+ 'mxi6igazl92m'
+];
+$('removeTestRecords').onclick=async()=>{
+ if(!activeProfile?.is_primary_admin){
+  alert('Solo el administrador principal puede realizar esta limpieza.');
+  return;
+ }
+ const found=records.filter(r=>TEST_RECORD_IDS.includes(String(r.id)));
+ if(!found.length){
+  $('localCleanupReport').classList.remove('hidden');
+  $('localCleanupReport').textContent='No se encontraron registros de prueba en este teléfono. No se modificó ningún dato.';
+  return;
+ }
+ const ok=confirm(`Se eliminarán ${found.length} registros de prueba de este teléfono. Los demás registros permanecerán intactos. ¿Deseas continuar?`);
+ if(!ok)return;
+ try{
+  const tx=db.transaction('records','readwrite');
+  const store=tx.objectStore('records');
+  TEST_RECORD_IDS.forEach(testId=>store.delete(testId));
+  await new Promise((resolve,reject)=>{
+   tx.oncomplete=resolve;
+   tx.onerror=()=>reject(tx.error||new Error('No se pudieron eliminar los registros locales.'));
+   tx.onabort=()=>reject(tx.error||new Error('La limpieza local fue cancelada.'));
+  });
+  records=records.filter(r=>!TEST_RECORD_IDS.includes(String(r.id)));
+  localStorage.setItem('ca_demo_records',JSON.stringify(records));
+  optionsCono();
+  renderHistory();
+  renderOccupancy();
+  $('localCleanupReport').classList.remove('hidden');
+  $('localCleanupReport').textContent=`Limpieza local completada. Registros de prueba eliminados: ${found.length}. Registros locales conservados: ${records.length}.`;
+  alert(`Limpieza completada. Se eliminaron ${found.length} registros de prueba. Los demás registros se conservaron.`);
+ }catch(error){
+  $('localCleanupReport').classList.remove('hidden');
+  $('localCleanupReport').textContent='No se completó la limpieza local: '+error.message;
+  alert('No se pudo completar la limpieza local. No pulses sincronizar; solicita asistencia.');
+ }
+};
+
 $('syncNow').onclick=syncNow;
 $('logoutButton').onclick=signOut;
 $('refreshDevices').onclick=loadAdminDevices;
