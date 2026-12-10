@@ -37,7 +37,24 @@ hr{border:0;border-top:1px solid #46515b;margin:15px 0}
 </style></head>
 <body>
 <header><div class="brand">⬟ CONTROL DE ACCESO</div><div class="status" id="sync">● DEMOSTRACIÓN LOCAL</div></header>
-<main>
+<section id="authGate" style="max-width:850px;margin:18px auto;padding:16px">
+  <div class="panel">
+    <h1>Acceso a CONTROL DE ACCESO</h1>
+    <p class="muted">Inicia sesión con tu cuenta autorizada. Los datos locales se conservan en este teléfono.</p>
+    <label for="authEmail">Correo electrónico</label>
+    <input id="authEmail" type="email" autocomplete="username" placeholder="correo@ejemplo.com">
+    <label for="authPassword">Contraseña</label>
+    <input id="authPassword" type="password" autocomplete="current-password" placeholder="Contraseña">
+    <label style="display:flex;gap:8px;align-items:flex-start;font-weight:400">
+      <input id="claimPrimaryDevice" type="checkbox" style="width:auto;margin-top:2px">
+      Este es el teléfono principal del administrador que ya fue autorizado previamente.
+    </label>
+    <div class="notice warn">Marca esa opción únicamente en el teléfono principal que ya tiene el registro autorizado en Supabase. Los demás teléfonos deben registrarse como dispositivos nuevos y esperar aprobación.</div>
+    <div class="actions"><button class="primary" id="loginButton">INICIAR SESIÓN</button></div>
+    <div id="authMessage" class="notice hidden" aria-live="polite"></div>
+  </div>
+</section>
+<main id="appShell" class="hidden">
 <div class="nav">
 <button class="active" data-tab="entrada">ENTRADA</button><button data-tab="salida">SALIDA</button><button data-tab="ocupacion">OCUPACIÓN</button><button data-tab="historial">HISTORIAL</button>
 </div>
@@ -85,8 +102,21 @@ hr{border:0;border-top:1px solid #46515b;margin:15px 0}
 <div id="exitConfirm" class="hidden"><div class="notice warn" id="exitDetails"></div><label id="coneCheckLabel" class="hidden"><input type="checkbox" id="coneRecovered" style="width:auto"> Confirmo que recuperé físicamente el cono.</label><div class="actions"><button class="secondary" id="cancelExit">REGRESAR</button><button class="primary" id="confirmExit">CONFIRMAR SALIDA</button></div></div>
 </div></section>
 <section id="ocupacion" class="view hidden"><div class="panel"><h1>Ocupación de identificadores</h1><h2>Conos amarillos</h2><div id="yellowMap" class="gridcones"></div><h2 style="margin-top:16px">Conos anaranjados</h2><div id="orangeMap" class="gridcones"></div><hr><h2>Motocicletas</h2><div id="bikeMap" class="gridcones"></div><hr><h2>Vehículos pendientes de identificador</h2><div id="pending" class="cards"></div><hr><h2>Vehículos con salida registrada hoy</h2><div id="departed" class="cards"></div></div></section>
-<section id="historial" class="view hidden"><div class="panel"><h1>Historial de esta demostración</h1><p class="muted">Muestra los registros guardados en este navegador.</p><input id="historySearch" placeholder="Buscar por nombre o placa"><div class="actions"><button class="secondary" id="exportBackup">DESCARGAR RESPALDO</button></div><div id="historyList" class="cards" style="margin-top:12px"></div></div></section>
+<section id="historial" class="view hidden"><div class="panel"><h1>Historial de esta demostración</h1><p class="muted">Muestra los registros guardados en este navegador.</p><input id="historySearch" placeholder="Buscar por nombre o placa"><div class="actions">
+<button class="primary" id="syncNow">SINCRONIZAR AHORA</button>
+<button class="secondary" id="exportBackup">DESCARGAR RESPALDO</button>
+<button class="secondary" id="logoutButton">CERRAR SESIÓN</button>
+</div>
+<div id="adminDevices" class="notice hidden">
+  <h2>Administrar dispositivos</h2>
+  <p class="muted">Solo el administrador principal puede aprobar dispositivos nuevos.</p>
+  <button class="secondary" id="refreshDevices">ACTUALIZAR DISPOSITIVOS</button>
+  <div id="deviceList" class="cards" style="margin-top:10px"></div>
+</div>
+<div id="syncReport" class="notice hidden" aria-live="polite"></div>
+<div id="historyList" class="cards" style="margin-top:12px"></div></div></section>
 </main>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script>
 (async()=>{
 const $=id=>document.getElementById(id);
@@ -623,7 +653,21 @@ $('searchExit').onclick=()=>{
 };
 function selectExit(r){selectedExit=r;$('exitConfirm').classList.remove('hidden');$('exitDetails').innerHTML=`<b>${escapeHtml(formatPersonName(r.nombre))}</b><br>${escapeHtml(r.direccion)}<br>${escapeHtml(r.modelo)}<br>Placa: ${escapeHtml(r.placa||'Sin placa')}<br>Identificador: ${escapeHtml(r.cono)}<br>Entrada: ${escapeHtml(r.entry)}<br><br>¿Confirma que este vehículo está saliendo?`;$('coneCheckLabel').classList.toggle('hidden',r.tipo!=='Automóvil');$('coneRecovered').checked=false}
 $('cancelExit').onclick=()=>{$('exitConfirm').classList.add('hidden');selectedExit=null};
-$('confirmExit').onclick=async()=>{if(!selectedExit)return;if(selectedExit.tipo==='Automóvil'&&selectedExit.cono!=='PENDIENTE'&&!$('coneRecovered').checked){alert('Confirma la recuperación física del cono para registrar la salida.');return}const previousExit=selectedExit.exit;selectedExit.active=false;selectedExit.exit=now();if(!await saveData()){selectedExit.active=true;selectedExit.exit=previousExit;return;}$('exitConfirm').classList.add('hidden');$('exitResults').innerHTML='';$('searchValue').value='';selectedExit=null;alert('Salida registrada correctamente.');setTab('ocupacion')};
+$('confirmExit').onclick=async()=>{
+ if(!selectedExit)return;
+ if(selectedExit.tipo==='Automóvil'&&selectedExit.cono!=='PENDIENTE'&&!$('coneRecovered').checked){
+  alert('Confirma la recuperación física del cono para registrar la salida.');return;
+ }
+ const record=selectedExit, previousExit=record.exit, exitTime=now();
+ if(cloudIds.has(record.id)){
+  const {error}=await supabase.rpc('close_access_record',{p_record_id:String(record.id),p_exit_time:exitTime});
+  if(error){alert('No se pudo registrar la salida en Supabase. El registro local no se modificó. Detalle: '+error.message);return;}
+ }
+ record.active=false;record.exit=exitTime;
+ if(!await saveData()){record.active=true;record.exit=previousExit;return;}
+ $('exitConfirm').classList.add('hidden');$('exitResults').innerHTML='';$('searchValue').value='';selectedExit=null;
+ alert('Salida registrada correctamente.');setTab('ocupacion');
+};
 function vehicleCard(r){return `<div class="vehicle"><strong>${escapeHtml(formatPersonName(r.nombre))}</strong><p>${escapeHtml(r.tipo)} · ${escapeHtml(r.modelo)}</p><p>Placa: ${escapeHtml(r.placa||'Sin placa')} · Identificador: ${escapeHtml(r.cono)}</p><small>Entrada: ${escapeHtml(r.entry)} ${r.exit?' · Salida: '+escapeHtml(r.exit):''}</small></div>`}
 function renderOccupancy(){let active=records.filter(r=>r.active),departed=records.filter(r=>!r.active&&new Date(r.exit).toDateString()===new Date().toDateString());['yellowMap','orangeMap','bikeMap'].forEach(k=>$(k).innerHTML='');for(let color of ['Amarillo','Anaranjado'])for(let n=1;n<=30;n++){let val=`${n} ${color}`,r=active.find(x=>x.cono===val),d=document.createElement('div');d.className='cone '+(color==='Amarillo'?'yellow':'orange')+(r?' occupied':'');d.textContent=n;d.title=r?`${r.nombre} — ${r.modelo}`:'Disponible';$(color==='Amarillo'?'yellowMap':'orangeMap').append(d)}for(let l of ['A','B','C','D','E']){let r=active.find(x=>x.cono===l),d=document.createElement('div');d.className='cone'+(r?' occupied':'');d.textContent=l;d.title=r?`${r.nombre} — ${r.modelo}`:'Disponible';$('bikeMap').append(d)}
 $('pending').innerHTML=active.filter(r=>r.cono==='PENDIENTE').map(vehicleCard).join('')||'<small>No hay vehículos pendientes.</small>';$('departed').innerHTML=departed.map(vehicleCard).join('')||'<small>No hay salidas registradas hoy.</small>'}
@@ -647,8 +691,215 @@ $('exportBackup').onclick=()=>{
   a.remove();
   setTimeout(()=>URL.revokeObjectURL(url),1000);
   alert('Respaldo descargado. Conserva este archivo fuera del teléfono.');
+
 };
 
+// ---------------- SUPABASE: AUTENTICACION, DISPOSITIVOS Y SINCRONIZACION MANUAL ----------------
+const SUPABASE_URL='https://petajuvyhqfmqvbrfugg.supabase.co';
+const SUPABASE_ANON_KEY='sb_publishable_ZvN5u1tZgBipA79NLHSfng_OAZ9oIkn';
+const PRIMARY_DEVICE_FINGERPRINT='9b6a7f31-8c42-4d15-a903-6e2b51f47c80';
+const DEVICE_KEY='ca_device_fingerprint_v1';
+let authUser=null;
+let activeProfile=null;
+let activeDevice=null;
+let supabase=null;
+let cloudIds=new Set();
+
+function showAuthMessage(message,isError=false){
+ const box=$('authMessage');box.textContent=message;box.classList.remove('hidden','ok','warn');box.classList.add(isError?'warn':'ok');
+}
+function getDeviceFingerprint(){
+ let value=localStorage.getItem(DEVICE_KEY);
+ if(!value){
+  value=$('claimPrimaryDevice').checked?PRIMARY_DEVICE_FINGERPRINT:crypto.randomUUID();
+  localStorage.setItem(DEVICE_KEY,value);
+ }
+ return value;
+}
+function createSupabaseClient(){
+ const customFetch=(url,options={})=>{
+  const headers=new Headers(options.headers||{});
+  const fingerprint=localStorage.getItem(DEVICE_KEY);
+  if(fingerprint)headers.set('x-device-id',fingerprint);
+  return fetch(url,{...options,headers});
+ };
+ return window.supabase.createClient(SUPABASE_URL,SUPABASE_ANON_KEY,{global:{fetch:customFetch},auth:{persistSession:true,autoRefreshToken:true,detectSessionInUrl:true}});
+}
+function localToCloud(r){
+ return {
+  id:String(r.id),vehicle_type:r.tipo||'',address:r.direccion||'',reason:r.motivo||'',
+  visitor_name:r.nombre||'',identification:r.identificacion||'',identifier:r.cono||'',
+  plate:r.placa||'',model:r.modelo||'',comments:r.comentarios||'',
+  entry_time:r.entry||'',exit_time:r.exit||null,active:!!r.active,
+  created_by:r._created_by||null,device_id:r._device_id||null
+ };
+}
+function cloudToLocal(r){
+ return {
+  id:String(r.id),tipo:r.vehicle_type||'',direccion:r.address||'',motivo:r.reason||'',
+  nombre:r.visitor_name||'',identificacion:r.identification||'',cono:r.identifier||'',
+  placa:r.plate||'',modelo:r.model||'',comentarios:r.comments||'Sin comentarios',
+  entry:r.entry_time||'',exit:r.exit_time||null,active:!!r.active,
+  _created_by:r.created_by||null,_device_id:r.device_id||null
+ };
+}
+async function checkProfile(user){
+ const {data,error}=await supabase.from('profiles')
+  .select('id,role,is_primary_admin,active,full_name')
+  .eq('id',user.id).maybeSingle();
+ if(error)throw error;
+ if(!data||data.active!==true)throw new Error('La cuenta no tiene un perfil activo. Solicita al administrador que revise tu acceso.');
+ return data;
+}
+async function ensureDevice(user,profile){
+ const fingerprint=getDeviceFingerprint();
+ let {data,error}=await supabase.from('devices')
+  .select('id,user_id,device_name,device_fingerprint,status')
+  .eq('user_id',user.id).eq('device_fingerprint',fingerprint).maybeSingle();
+ if(error)throw error;
+ if(!data){
+  const deviceName=(navigator.userAgent||'Dispositivo').slice(0,120);
+  const result=await supabase.from('devices').insert({
+   user_id:user.id,device_name:deviceName,device_fingerprint:fingerprint,status:'pending'
+  }).select('id,user_id,device_name,device_fingerprint,status').single();
+  if(result.error)throw result.error;
+  data=result.data;
+ }
+ activeDevice=data;
+ if(data.status!=='approved'){
+  $('authGate').classList.remove('hidden');$('appShell').classList.add('hidden');
+  $('authMessage').textContent='Este dispositivo está pendiente de aprobación. El administrador principal debe autorizarlo desde un dispositivo aprobado.';
+  $('authMessage').classList.remove('hidden');$('authMessage').classList.add('warn');
+  return false;
+ }
+ return true;
+}
+async function fetchCloudAndMerge(){
+ const {data,error}=await supabase.from('access_records')
+  .select('id,vehicle_type,address,reason,visitor_name,identification,identifier,plate,model,comments,entry_time,exit_time,active,created_by,device_id');
+ if(error)throw error;
+ const cloud=(data||[]).map(cloudToLocal);
+ cloudIds=new Set(cloud.map(r=>r.id));
+ const localById=new Map(records.map(r=>[String(r.id),r]));
+ const merged=[];
+ for(const item of cloud){
+  // La versión de Supabase es la referencia para registros que ya están sincronizados.
+  merged.push(item);
+  localById.delete(String(item.id));
+ }
+ for(const remaining of localById.values())merged.push(remaining);
+ records=merged;
+ await saveData();
+}
+async function loadAdminDevices(){
+ if(!activeProfile?.is_primary_admin)return;
+ $('adminDevices').classList.remove('hidden');
+ $('deviceList').innerHTML='<small>Consultando dispositivos…</small>';
+ const {data,error}=await supabase.from('devices')
+  .select('id,user_id,device_name,device_fingerprint,status,created_at')
+  .order('created_at',{ascending:false});
+ if(error){$('deviceList').textContent='No se pudieron consultar los dispositivos: '+error.message;return;}
+ $('deviceList').innerHTML='';
+ (data||[]).forEach(device=>{
+  const card=document.createElement('div');card.className='vehicle';
+  const state=document.createElement('p');state.textContent='Estado: '+device.status;
+  const name=document.createElement('strong');name.textContent=device.device_name||'Dispositivo sin nombre';
+  const user=document.createElement('small');user.textContent='Usuario: '+device.user_id;
+  card.append(name,state,user);
+  if(device.status==='pending'){
+   const approve=document.createElement('button');approve.className='primary';approve.textContent='APROBAR DISPOSITIVO';
+   approve.onclick=async()=>{
+    approve.disabled=true;
+    const {error:updateError}=await supabase.from('devices').update({status:'approved'}).eq('id',device.id);
+    if(updateError){alert('No se pudo aprobar: '+updateError.message);approve.disabled=false;return;}
+    await loadAdminDevices();
+   };
+   card.append(approve);
+  }
+  $('deviceList').append(card);
+ });
+ if(!(data||[]).length)$('deviceList').innerHTML='<small>No hay dispositivos registrados.</small>';
+}
+async function enterAuthenticatedApp(user){
+ authUser=user;
+ activeProfile=await checkProfile(user);
+ if(!await ensureDevice(user,activeProfile))return;
+ $('authGate').classList.add('hidden');$('appShell').classList.remove('hidden');
+ $('sync').textContent='● CONECTADO A SUPABASE';
+ await fetchCloudAndMerge();
+ $('sync').textContent='● CONECTADO A SUPABASE';
+ if(activeProfile.is_primary_admin)await loadAdminDevices();
+}
+async function syncNow(){
+ if(!authUser||!activeDevice||activeDevice.status!=='approved'){alert('Inicia sesión desde un dispositivo aprobado antes de sincronizar.');return;}
+ const report=$('syncReport');report.classList.remove('hidden');report.textContent='Revisando registros locales y Supabase…';
+ try{
+  const {data:cloudRows,error:readError}=await supabase.from('access_records').select('id');
+  if(readError)throw readError;
+  const existing=new Set((cloudRows||[]).map(x=>String(x.id)));
+  let uploaded=0,duplicates=0,errors=0;
+  for(const record of records){
+   const recordId=String(record.id);
+   if(existing.has(recordId)){duplicates++;continue;}
+   const payload=localToCloud(record);
+   const {error:insertError}=await supabase.from('access_records').insert(payload);
+   if(insertError){
+    if(insertError.code==='23505'){duplicates++;existing.add(recordId);}
+    else{errors++;console.error('Error sincronizando registro '+recordId,insertError);}
+   }else{uploaded++;existing.add(recordId);}
+  }
+  await fetchCloudAndMerge();
+  report.textContent=`Sincronización terminada. Nuevos enviados: ${uploaded}. Ya existentes omitidos: ${duplicates}. Errores: ${errors}. Registros locales: ${records.length}.`;
+  $('sync').textContent=errors?'● SINCRONIZACIÓN CON OBSERVACIONES':'● SUPABASE SINCRONIZADO';
+ }catch(error){
+  report.textContent='No se completó la sincronización: '+error.message;
+  $('sync').textContent='● ERROR DE SINCRONIZACIÓN';
+ }
+}
+async function signOut(){
+ if(supabase)await supabase.auth.signOut();
+ authUser=null;activeProfile=null;activeDevice=null;cloudIds=new Set();
+ $('appShell').classList.add('hidden');$('authGate').classList.remove('hidden');
+ $('authPassword').value='';$('authMessage').classList.add('hidden');
+ $('sync').textContent='● SESIÓN CERRADA';
+}
+$('loginButton').onclick=async()=>{
+ const email=$('authEmail').value.trim(),password=$('authPassword').value;
+ if(!email||!password){showAuthMessage('Escribe tu correo y contraseña.',true);return;}
+ $('loginButton').disabled=true;$('loginButton').textContent='CONECTANDO…';
+ try{
+  if(!supabase)supabase=createSupabaseClient();
+  // Solo se aplica la huella provisional cuando el usuario marca expresamente el teléfono principal.
+  if(!localStorage.getItem(DEVICE_KEY))getDeviceFingerprint();
+  const {data,error}=await supabase.auth.signInWithPassword({email,password});
+  if(error)throw error;
+  await enterAuthenticatedApp(data.user);
+  $('authPassword').value='';
+  if(activeDevice?.status==='approved')showAuthMessage('Sesión iniciada correctamente.');
+ }catch(error){showAuthMessage('No se pudo iniciar sesión: '+error.message,true);}
+ finally{$('loginButton').disabled=false;$('loginButton').textContent='INICIAR SESIÓN';}
+};
+$('syncNow').onclick=syncNow;
+$('logoutButton').onclick=signOut;
+$('refreshDevices').onclick=loadAdminDevices;
+$('claimPrimaryDevice').onchange=()=>{
+ if(!localStorage.getItem(DEVICE_KEY))return;
+ if($('claimPrimaryDevice').checked&&localStorage.getItem(DEVICE_KEY)!==PRIMARY_DEVICE_FINGERPRINT){
+  alert('Este navegador ya tiene una huella de dispositivo guardada. No se cambiará automáticamente.');
+ }
+};
+supabase=createSupabaseClient();
+(async()=>{
+ try{
+  const {data:{session}}=await supabase.auth.getSession();
+  if(session?.user && localStorage.getItem(DEVICE_KEY)){
+   // Solo se restaura automáticamente cuando este navegador ya tiene una huella de dispositivo.
+   await enterAuthenticatedApp(session.user);
+  }else if(session?.user){
+   showAuthMessage('Tu sesión existe, pero este navegador aún no tiene una huella de dispositivo. Inicia sesión nuevamente y selecciona si este es el teléfono principal.',false);
+  }
+ }catch(error){console.error('No se pudo restaurar la sesión:',error);}
+})();
 })();
 </script>
 <script>
