@@ -229,7 +229,7 @@ try{
 }
 
 const now=()=>new Date().toLocaleString('es-MX',{hour12:false});
-const id=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,6);
+const id=()=>crypto.randomUUID?crypto.randomUUID():Date.now().toString(36)+'-'+Math.random().toString(36).slice(2)+'-'+Math.random().toString(36).slice(2);
 
 // Formatea nombres propios y conserva en minúscula partículas habituales.
 function formatPersonName(value){
@@ -898,6 +898,22 @@ async function enterAuthenticatedApp(user){
   if(document.visibilityState==='visible'&&navigator.onLine)syncNow({automatic:true});
  },30000);
 }
+function cloudPayloadMatches(localRecord,cloudRecord){
+ const expected=localToCloud(localRecord);
+ const fields=['id','vehicle_type','address','reason','visitor_name','identification','identifier','plate','model','comments','entry_time','created_by','device_id'];
+ return fields.every(field=>{
+  const a=expected[field]===undefined?null:expected[field];
+  const b=cloudRecord[field]===undefined?null:cloudRecord[field];
+  return a===b;
+ });
+}
+async function findCloudRecord(recordId){
+ const {data,error}=await supabase.from('access_records')
+  .select('id,vehicle_type,address,reason,visitor_name,identification,identifier,plate,model,comments,entry_time,exit_time,active,created_by,device_id')
+  .eq('id',recordId).maybeSingle();
+ if(error)throw error;
+ return data||null;
+}
 async function syncNow(options={}){
  const automatic=!!options.automatic;
  if(!authUser||!activeDevice||activeDevice.status!=='approved'){
@@ -911,33 +927,60 @@ async function syncNow(options={}){
   syncState='syncing';syncLastError='';updateSyncStatus();
   if(!automatic){report.classList.remove('hidden');report.textContent='Sincronizando movimientos pendientes…';}
   try{
-   const {data:cloudRows,error:readError}=await supabase.from('access_records').select('id');
+   const {data:cloudRows,error:readError}=await supabase.from('access_records')
+    .select('id,vehicle_type,address,reason,visitor_name,identification,identifier,plate,model,comments,entry_time,exit_time,active,created_by,device_id');
    if(readError)throw readError;
-   const existing=new Set((cloudRows||[]).map(x=>String(x.id)));
-   let uploaded=0,closed=0,errors=0;
+   const cloudById=new Map((cloudRows||[]).map(row=>[String(row.id),row]));
+   cloudIds=new Set(cloudById.keys());
+   let uploaded=0,closed=0,errors=0,duplicatesVerified=0;
    for(const record of [...records]){
     const recordId=String(record.id);
-    if(!existing.has(recordId)){
+    const cloudRecord=cloudById.get(recordId);
+    if(!cloudRecord){
      const {error:insertError}=await supabase.from('access_records').insert(localToCloud(record));
      if(insertError){
-      if(insertError.code==='23505'){existing.add(recordId);delete record._pendingInsert;}
-      else{errors++;console.error('Error subiendo registro '+recordId,insertError);}
+      if(insertError.code==='23505'){
+       // Otra solicitud pudo insertar el mismo ID: verificar el contenido antes de darlo por resuelto.
+       try{
+        const existingRecord=await findCloudRecord(recordId);
+        if(existingRecord&&cloudPayloadMatches(record,existingRecord)){
+         cloudById.set(recordId,existingRecord);cloudIds.add(recordId);
+         delete record._pendingInsert;delete record._pendingExitCloud;duplicatesVerified++;
+        }else{
+         errors++;record._pendingInsert=true;
+         console.error('Conflicto de identificador: el registro existente no coincide con el registro local.',recordId);
+        }
+       }catch(verifyError){errors++;record._pendingInsert=true;console.error('No se pudo verificar el registro duplicado '+recordId,verifyError);}
+      }else{errors++;record._pendingInsert=true;console.error('Error subiendo registro '+recordId,insertError);}
      }else{
-      existing.add(recordId);uploaded++;
+      const inserted=localToCloud(record);
+      cloudById.set(recordId,inserted);cloudIds.add(recordId);uploaded++;
       delete record._pendingInsert;delete record._pendingExitCloud;
+     }
+    }else if(record._pendingInsert){
+     if(cloudPayloadMatches(record,cloudRecord)){
+      delete record._pendingInsert;duplicatesVerified++;
+      if(record._pendingExitCloud){
+       const {error:closeError}=await supabase.rpc('close_access_record',{p_record_id:recordId,p_exit_time:record.exit||now()});
+       if(closeError){errors++;console.error('Error registrando salida '+recordId,closeError);}
+       else{delete record._pendingExitCloud;closed++;}
+      }
+     }else{
+      errors++;record._pendingInsert=true;
+      console.error('El ID local ya existe en Supabase, pero sus datos no coinciden. Se conserva el registro local pendiente.',recordId);
      }
     }else if(record._pendingExitCloud){
      const {error:closeError}=await supabase.rpc('close_access_record',{p_record_id:recordId,p_exit_time:record.exit||now()});
      if(closeError){errors++;console.error('Error registrando salida '+recordId,closeError);}
      else{delete record._pendingExitCloud;closed++;}
-    }else if(record._pendingInsert){delete record._pendingInsert;}
+    }
    }
    await saveData();
    await fetchCloudAndMerge();
    if(errors===0){localStorage.setItem(LAST_SYNC_KEY,new Date().toISOString());syncState='success';syncLastError='';}
-   else{syncState='error';syncLastError=`${errors} operación(es) no pudieron confirmarse.`;}
+   else{syncState='error';syncLastError=`${errors} operación(es) no pudieron confirmarse. Los datos locales se conservaron.`;}
    updateSyncStatus(errors?'● SINCRONIZACIÓN CON OBSERVACIONES':'● SUPABASE SINCRONIZADO');
-   if(!automatic){report.textContent=`Sincronización terminada. Entradas nuevas enviadas: ${uploaded}. Salidas pendientes confirmadas: ${closed}. Errores: ${errors}. Pendientes restantes: ${pendingSyncCount()}.`;}
+   if(!automatic){report.textContent=`Sincronización terminada. Entradas nuevas enviadas: ${uploaded}. Salidas pendientes confirmadas: ${closed}. Registros existentes verificados: ${duplicatesVerified}. Errores: ${errors}. Pendientes restantes: ${pendingSyncCount()}.`;}
    else if(errors){report.classList.remove('hidden');report.textContent=`Sincronización automática con observaciones. Pendientes por reintentar: ${pendingSyncCount()}.`}
   }catch(error){
    console.error('Error de sincronización:',error);
