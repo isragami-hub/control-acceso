@@ -202,7 +202,7 @@ async function saveData(){
   try{localStorage.setItem('ca_demo_records',JSON.stringify(records));}catch(error){
    console.warn('No se pudo actualizar la copia local auxiliar:',error);
   }
-  $('sync').textContent='● INDEXEDDB ACTIVO';
+  if(!authUser) $('sync').textContent='● INDEXEDDB ACTIVO';
   return true;
  }catch(error){
   console.error('Error guardando en IndexedDB:',error);
@@ -585,7 +585,8 @@ $('saveEntry').onclick=async()=>{
   comentarios:$('comentarios').value.trim()||'Sin comentarios',
   entry:now(),
   exit:null,
-  active:true
+  active:true,
+  _pendingInsert:true
  };
  records.unshift(data);
  if(!await saveData()){
@@ -598,6 +599,7 @@ $('saveEntry').onclick=async()=>{
  $('comentarios').value='Sin comentarios';
  optionsCono();
  setTab('ocupacion');
+ queueAutomaticSync();
 };
 function escapeHtml(s){return String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
 $('searchExit').onclick=()=>{
@@ -663,15 +665,20 @@ $('confirmExit').onclick=async()=>{
  if(selectedExit.tipo==='Automóvil'&&selectedExit.cono!=='PENDIENTE'&&!$('coneRecovered').checked){
   alert('Confirma la recuperación física del cono para registrar la salida.');return;
  }
- const record=selectedExit, previousExit=record.exit, exitTime=now();
- if(cloudIds.has(record.id)){
-  const {error}=await supabase.rpc('close_access_record',{p_record_id:String(record.id),p_exit_time:exitTime});
-  if(error){alert('No se pudo registrar la salida en Supabase. El registro local no se modificó. Detalle: '+error.message);return;}
+ const record=selectedExit, previous={active:record.active,exit:record.exit,pending:record._pendingExitCloud,pendingInsert:record._pendingInsert};
+ record.active=false;record.exit=now();
+ if(cloudIds.has(String(record.id)))record._pendingExitCloud=true;
+ else record._pendingInsert=true; // Entrada y salida ocurrieron antes de subir el registro.
+ if(!await saveData()){
+  record.active=previous.active;record.exit=previous.exit;
+  if(previous.pending===undefined)delete record._pendingExitCloud;else record._pendingExitCloud=previous.pending;
+  if(previous.pendingInsert===undefined)delete record._pendingInsert;else record._pendingInsert=previous.pendingInsert;
+  return;
  }
- record.active=false;record.exit=exitTime;
- if(!await saveData()){record.active=true;record.exit=previousExit;return;}
  $('exitConfirm').classList.add('hidden');$('exitResults').innerHTML='';$('searchValue').value='';selectedExit=null;
- alert('Salida registrada correctamente.');setTab('ocupacion');
+ alert(navigator.onLine?'Salida guardada. Se sincronizará automáticamente.':'Salida guardada en este teléfono. Se enviará al recuperar Internet.');
+ setTab('ocupacion');
+ queueAutomaticSync();
 };
 function vehicleCard(r){return `<div class="vehicle"><strong>${escapeHtml(formatPersonName(r.nombre))}</strong><p>${escapeHtml(r.tipo)} · ${escapeHtml(r.modelo)}</p><p>Placa: ${escapeHtml(r.placa||'Sin placa')} · Identificador: ${escapeHtml(r.cono)}</p><small>Entrada: ${escapeHtml(r.entry)} ${r.exit?' · Salida: '+escapeHtml(r.exit):''}</small></div>`}
 function renderOccupancy(){let active=records.filter(r=>r.active),departed=records.filter(r=>!r.active&&new Date(r.exit).toDateString()===new Date().toDateString());['yellowMap','orangeMap','bikeMap'].forEach(k=>$(k).innerHTML='');for(let color of ['Amarillo','Anaranjado'])for(let n=1;n<=30;n++){let val=`${n} ${color}`,r=active.find(x=>x.cono===val),d=document.createElement('div');d.className='cone '+(color==='Amarillo'?'yellow':'orange')+(r?' occupied':'');d.textContent=n;d.title=r?`${r.nombre} — ${r.modelo}`:'Disponible';$(color==='Amarillo'?'yellowMap':'orangeMap').append(d)}for(let l of ['A','B','C','D','E']){let r=active.find(x=>x.cono===l),d=document.createElement('div');d.className='cone'+(r?' occupied':'');d.textContent=l;d.title=r?`${r.nombre} — ${r.modelo}`:'Disponible';$('bikeMap').append(d)}
@@ -784,12 +791,14 @@ async function fetchCloudAndMerge(){
   .select('id,vehicle_type,address,reason,visitor_name,identification,identifier,plate,model,comments,entry_time,exit_time,active,created_by,device_id');
  if(error)throw error;
  const cloud=(data||[]).map(cloudToLocal);
- cloudIds=new Set(cloud.map(r=>r.id));
+ cloudIds=new Set(cloud.map(r=>String(r.id)));
  const localById=new Map(records.map(r=>[String(r.id),r]));
  const merged=[];
  for(const item of cloud){
-  // La versión de Supabase es la referencia para registros que ya están sincronizados.
-  merged.push(item);
+  const local=localById.get(String(item.id));
+  if(local&&(local._pendingExitCloud||local._pendingInsert)){
+   merged.push(local); // No sustituir una operación local pendiente con la versión de la nube.
+  }else merged.push(item);
   localById.delete(String(item.id));
  }
  for(const remaining of localById.values())merged.push(remaining);
@@ -825,43 +834,92 @@ async function loadAdminDevices(){
  });
  if(!(data||[]).length)$('deviceList').innerHTML='<small>No hay dispositivos registrados.</small>';
 }
+let syncInFlight=null;
+let autoSyncTimer=null;
+let autoSyncDebounce=null;
+function pendingSyncCount(){return records.filter(r=>r._pendingInsert||r._pendingExitCloud||!cloudIds.has(String(r.id))).length;}
+function updateSyncStatus(label){
+ const pending=pendingSyncCount();
+ if(!authUser){$('sync').textContent='● INDEXEDDB ACTIVO';return;}
+ if(!navigator.onLine){$('sync').textContent=`● SIN INTERNET · ${pending} PENDIENTES`;return;}
+ if(pending){$('sync').textContent=`● ${pending} MOVIMIENTO(S) PENDIENTE(S)`;return;}
+ $('sync').textContent=label||'● SUPABASE SINCRONIZADO';
+}
+function queueAutomaticSync(){
+ if(!authUser||!activeDevice||activeDevice.status!=='approved')return;
+ clearTimeout(autoSyncDebounce);
+ autoSyncDebounce=setTimeout(()=>{syncNow({automatic:true});},700);
+ updateSyncStatus();
+}
 async function enterAuthenticatedApp(user){
  authUser=user;
  activeProfile=await checkProfile(user);
  if(!await ensureDevice(user,activeProfile))return;
  $('authGate').classList.add('hidden');$('appShell').classList.remove('hidden');
- $('sync').textContent='● CONECTADO A SUPABASE';
+ $('sync').textContent='● CONECTANDO A SUPABASE';
  await fetchCloudAndMerge();
- $('sync').textContent='● CONECTADO A SUPABASE';
+ updateSyncStatus();
  if(activeProfile.is_primary_admin)await loadAdminDevices();
+ queueAutomaticSync();
+ if(autoSyncTimer)clearInterval(autoSyncTimer);
+ autoSyncTimer=setInterval(()=>{
+  if(document.visibilityState==='visible'&&navigator.onLine)syncNow({automatic:true});
+ },30000);
 }
-async function syncNow(){
- if(!authUser||!activeDevice||activeDevice.status!=='approved'){alert('Inicia sesión desde un dispositivo aprobado antes de sincronizar.');return;}
- const report=$('syncReport');report.classList.remove('hidden');report.textContent='Revisando registros locales y Supabase…';
- try{
-  const {data:cloudRows,error:readError}=await supabase.from('access_records').select('id');
-  if(readError)throw readError;
-  const existing=new Set((cloudRows||[]).map(x=>String(x.id)));
-  let uploaded=0,duplicates=0,errors=0;
-  for(const record of records){
-   const recordId=String(record.id);
-   if(existing.has(recordId)){duplicates++;continue;}
-   const payload=localToCloud(record);
-   const {error:insertError}=await supabase.from('access_records').insert(payload);
-   if(insertError){
-    if(insertError.code==='23505'){duplicates++;existing.add(recordId);}
-    else{errors++;console.error('Error sincronizando registro '+recordId,insertError);}
-   }else{uploaded++;existing.add(recordId);}
-  }
-  await fetchCloudAndMerge();
-  report.textContent=`Sincronización terminada. Nuevos enviados: ${uploaded}. Ya existentes omitidos: ${duplicates}. Errores: ${errors}. Registros locales: ${records.length}.`;
-  $('sync').textContent=errors?'● SINCRONIZACIÓN CON OBSERVACIONES':'● SUPABASE SINCRONIZADO';
- }catch(error){
-  report.textContent='No se completó la sincronización: '+error.message;
-  $('sync').textContent='● ERROR DE SINCRONIZACIÓN';
+async function syncNow(options={}){
+ const automatic=!!options.automatic;
+ if(!authUser||!activeDevice||activeDevice.status!=='approved'){
+  if(!automatic)alert('Inicia sesión desde un dispositivo aprobado antes de sincronizar.');
+  return;
  }
+ if(!navigator.onLine){updateSyncStatus();if(!automatic){$('syncReport').classList.remove('hidden');$('syncReport').textContent='Sin conexión. Los movimientos permanecen guardados en este teléfono y se enviarán al recuperar Internet.';}return;}
+ if(syncInFlight)return syncInFlight;
+ syncInFlight=(async()=>{
+  const report=$('syncReport');
+  if(!automatic){report.classList.remove('hidden');report.textContent='Sincronizando movimientos pendientes…';}
+  try{
+   const {data:cloudRows,error:readError}=await supabase.from('access_records').select('id');
+   if(readError)throw readError;
+   const existing=new Set((cloudRows||[]).map(x=>String(x.id)));
+   let uploaded=0,closed=0,errors=0;
+   for(const record of [...records]){
+    const recordId=String(record.id);
+    if(!existing.has(recordId)){
+     const {error:insertError}=await supabase.from('access_records').insert(localToCloud(record));
+     if(insertError){
+      if(insertError.code==='23505'){existing.add(recordId);delete record._pendingInsert;}
+      else{errors++;console.error('Error subiendo registro '+recordId,insertError);}
+     }else{
+      existing.add(recordId);uploaded++;
+      delete record._pendingInsert;delete record._pendingExitCloud;
+     }
+    }else if(record._pendingExitCloud){
+     const {error:closeError}=await supabase.rpc('close_access_record',{p_record_id:recordId,p_exit_time:record.exit||now()});
+     if(closeError){errors++;console.error('Error registrando salida '+recordId,closeError);}
+     else{delete record._pendingExitCloud;closed++;}
+    }else if(record._pendingInsert){delete record._pendingInsert;}
+   }
+   await saveData();
+   await fetchCloudAndMerge();
+   updateSyncStatus(errors?'● SINCRONIZACIÓN CON OBSERVACIONES':'● SUPABASE SINCRONIZADO');
+   if(!automatic){report.textContent=`Sincronización terminada. Entradas nuevas enviadas: ${uploaded}. Salidas pendientes confirmadas: ${closed}. Errores: ${errors}. Pendientes restantes: ${pendingSyncCount()}.`;}
+   else if(errors){report.classList.remove('hidden');report.textContent=`Sincronización automática con observaciones. Pendientes por reintentar: ${pendingSyncCount()}.`}
+  }catch(error){
+   console.error('Error de sincronización:',error);
+   updateSyncStatus('● ERROR DE SINCRONIZACIÓN');
+   if(!automatic){report.classList.remove('hidden');report.textContent='No se completó la sincronización: '+error.message;}
+  }finally{syncInFlight=null;}
+ })();
+ return syncInFlight;
 }
+window.addEventListener('online',()=>{updateSyncStatus();queueAutomaticSync();});
+window.addEventListener('offline',()=>updateSyncStatus());
+document.addEventListener('visibilitychange',()=>{
+ if(document.visibilityState==='visible'&&authUser){updateSyncStatus();syncNow({automatic:true});}
+});
 async function signOut(){
+ if(autoSyncTimer){clearInterval(autoSyncTimer);autoSyncTimer=null;}
+ if(autoSyncDebounce){clearTimeout(autoSyncDebounce);autoSyncDebounce=null;}
  if(supabase)await supabase.auth.signOut();
  authUser=null;activeProfile=null;activeDevice=null;cloudIds=new Set();
  $('appShell').classList.add('hidden');$('authGate').classList.remove('hidden');
