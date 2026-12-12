@@ -102,7 +102,14 @@ hr{border:0;border-top:1px solid #46515b;margin:15px 0}
 <div id="exitConfirm" class="hidden"><div class="notice warn" id="exitDetails"></div><label id="coneCheckLabel" class="hidden"><input type="checkbox" id="coneRecovered" style="width:auto"> Confirmo que recuperé físicamente el cono.</label><div class="actions"><button class="secondary" id="cancelExit">REGRESAR</button><button class="primary" id="confirmExit">CONFIRMAR SALIDA</button></div></div>
 </div></section>
 <section id="ocupacion" class="view hidden"><div class="panel"><h1>Ocupación de identificadores</h1><h2>Conos amarillos</h2><div id="yellowMap" class="gridcones"></div><h2 style="margin-top:16px">Conos anaranjados</h2><div id="orangeMap" class="gridcones"></div><hr><h2>Motocicletas</h2><div id="bikeMap" class="gridcones"></div><hr><h2>Vehículos pendientes de identificador</h2><div id="pending" class="cards"></div><hr><h2>Vehículos con salida registrada hoy</h2><div id="departed" class="cards"></div></div></section>
-<section id="historial" class="view hidden"><div class="panel"><h1>Historial de esta demostración</h1><p class="muted">Muestra los registros guardados en este navegador.</p><input id="historySearch" placeholder="Buscar por nombre o placa"><div class="actions">
+<section id="historial" class="view hidden"><div class="panel"><h1>Historial de esta demostración</h1><p class="muted">Muestra los registros guardados en este navegador.</p><input id="historySearch" placeholder="Buscar por nombre o placa"><div class="notice" id="syncPanel" aria-live="polite" style="border-left:4px solid var(--yellow)">
+  <h2 style="margin-bottom:8px">Estado de sincronización</h2>
+  <div id="syncStateText" style="font-weight:700">Esperando conexión…</div>
+  <div id="syncPendingText" class="muted" style="margin-top:5px">Movimientos pendientes: —</div>
+  <div id="syncLastText" class="muted" style="margin-top:5px">Última sincronización correcta: todavía no disponible en este teléfono.</div>
+  <div id="syncErrorText" class="muted hidden" style="margin-top:5px;color:#ffb3ae"></div>
+</div>
+<div class="actions">
 <button class="primary" id="syncNow">SINCRONIZAR AHORA</button>
 <button class="secondary" id="exportBackup">DESCARGAR RESPALDO</button>
 <button class="secondary" id="logoutButton">CERRAR SESIÓN</button>
@@ -837,13 +844,38 @@ async function loadAdminDevices(){
 let syncInFlight=null;
 let autoSyncTimer=null;
 let autoSyncDebounce=null;
+let syncState='idle';
+let syncLastError='';
+const LAST_SYNC_KEY='ca_last_successful_sync_v1';
 function pendingSyncCount(){return records.filter(r=>r._pendingInsert||r._pendingExitCloud||!cloudIds.has(String(r.id))).length;}
+function formatSyncDate(value){
+ if(!value)return 'todavía no disponible en este teléfono';
+ const d=new Date(value);
+ return Number.isNaN(d.getTime())?'todavía no disponible en este teléfono':d.toLocaleString('es-MX',{dateStyle:'short',timeStyle:'short'});
+}
 function updateSyncStatus(label){
  const pending=pendingSyncCount();
- if(!authUser){$('sync').textContent='● INDEXEDDB ACTIVO';return;}
- if(!navigator.onLine){$('sync').textContent=`● SIN INTERNET · ${pending} PENDIENTES`;return;}
- if(pending){$('sync').textContent=`● ${pending} MOVIMIENTO(S) PENDIENTE(S)`;return;}
- $('sync').textContent=label||'● SUPABASE SINCRONIZADO';
+ const last=localStorage.getItem(LAST_SYNC_KEY);
+ let header='● INDEXEDDB ACTIVO',stateText='Datos guardados en este teléfono.',color='var(--yellow)';
+ if(authUser){
+  if(syncState==='syncing'){header='● SINCRONIZANDO…';stateText='Enviando y consultando movimientos en Supabase…';color='var(--yellow)';}
+  else if(!navigator.onLine){header=`● SIN INTERNET · ${pending} PENDIENTES`;stateText='Sin conexión. Los cambios permanecen guardados en este teléfono y se enviarán al recuperar Internet.';color='var(--red)';}
+  else if(syncState==='error'){header='● ERROR DE SINCRONIZACIÓN';stateText='No se pudo completar la sincronización. Se volverá a intentar automáticamente.';color='var(--red)';}
+  else if(pending){header=`● ${pending} MOVIMIENTO(S) PENDIENTE(S)`;stateText='Hay movimientos esperando confirmación de Supabase.';color='var(--yellow)';}
+  else if(syncState==='success'||label){header=label||'● SUPABASE SINCRONIZADO';stateText='Todos los movimientos de este teléfono están sincronizados.';color='var(--green)';}
+  else{header='● CONECTADO A SUPABASE';stateText='Conectado. Esperando la primera sincronización correcta.';color='var(--yellow)';}
+ }
+ $('sync').textContent=header;
+ const panel=$('syncPanel');
+ if(panel){
+  $('syncStateText').textContent=stateText;
+  $('syncPendingText').textContent=`Movimientos pendientes: ${pending}`;
+  $('syncLastText').textContent='Última sincronización correcta: '+formatSyncDate(last);
+  panel.style.borderLeftColor=color;
+  const error=$('syncErrorText');
+  if(syncLastError){error.textContent='Detalle del último error: '+syncLastError;error.classList.remove('hidden');}
+  else error.classList.add('hidden');
+ }
 }
 function queueAutomaticSync(){
  if(!authUser||!activeDevice||activeDevice.status!=='approved')return;
@@ -876,6 +908,7 @@ async function syncNow(options={}){
  if(syncInFlight)return syncInFlight;
  syncInFlight=(async()=>{
   const report=$('syncReport');
+  syncState='syncing';syncLastError='';updateSyncStatus();
   if(!automatic){report.classList.remove('hidden');report.textContent='Sincronizando movimientos pendientes…';}
   try{
    const {data:cloudRows,error:readError}=await supabase.from('access_records').select('id');
@@ -901,19 +934,22 @@ async function syncNow(options={}){
    }
    await saveData();
    await fetchCloudAndMerge();
+   if(errors===0){localStorage.setItem(LAST_SYNC_KEY,new Date().toISOString());syncState='success';syncLastError='';}
+   else{syncState='error';syncLastError=`${errors} operación(es) no pudieron confirmarse.`;}
    updateSyncStatus(errors?'● SINCRONIZACIÓN CON OBSERVACIONES':'● SUPABASE SINCRONIZADO');
    if(!automatic){report.textContent=`Sincronización terminada. Entradas nuevas enviadas: ${uploaded}. Salidas pendientes confirmadas: ${closed}. Errores: ${errors}. Pendientes restantes: ${pendingSyncCount()}.`;}
    else if(errors){report.classList.remove('hidden');report.textContent=`Sincronización automática con observaciones. Pendientes por reintentar: ${pendingSyncCount()}.`}
   }catch(error){
    console.error('Error de sincronización:',error);
+   syncState='error';syncLastError=error?.message||'Error desconocido';
    updateSyncStatus('● ERROR DE SINCRONIZACIÓN');
    if(!automatic){report.classList.remove('hidden');report.textContent='No se completó la sincronización: '+error.message;}
-  }finally{syncInFlight=null;}
+  }finally{syncInFlight=null;updateSyncStatus();}
  })();
  return syncInFlight;
 }
 window.addEventListener('online',()=>{updateSyncStatus();queueAutomaticSync();});
-window.addEventListener('offline',()=>updateSyncStatus());
+window.addEventListener('offline',()=>{syncState='offline';updateSyncStatus();});
 document.addEventListener('visibilitychange',()=>{
  if(document.visibilityState==='visible'&&authUser){updateSyncStatus();syncNow({automatic:true});}
 });
