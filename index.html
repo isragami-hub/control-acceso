@@ -129,8 +129,8 @@ hr{border:0;border-top:1px solid #46515b;margin:15px 0}
   <button class="primary hidden" id="confirmRestoreBackup" style="margin-top:10px">CONFIRMAR IMPORTACIÓN</button>
   <hr>
   <h2>Limpieza de registros de prueba</h2>
-  <p class="muted">Elimina únicamente los 13 registros de prueba identificados. No afecta otros registros locales.</p>
-  <button class="danger" id="removeTestRecords">ELIMINAR 13 REGISTROS DE PRUEBA DEL TELÉFONO</button>
+  <p class="muted">Herramienta de mantenimiento para vaciar todos los movimientos locales. Conserva cuentas, huella del dispositivo y configuración. Requiere cerrar sesión al terminar para evitar que la sincronización vuelva a descargar datos antes de limpiar Supabase.</p>
+  <button class="danger" id="clearAllLocalRecords">ELIMINAR TODOS LOS REGISTROS DE ESTE TELÉFONO</button>
   <div id="localCleanupReport" class="notice hidden" aria-live="polite"></div>
 </div>
 <div id="syncReport" class="notice hidden" aria-live="polite"></div>
@@ -1146,6 +1146,55 @@ $('removeTestRecords').onclick=async()=>{
   $('localCleanupReport').textContent='No se completó la limpieza local: '+error.message;
   alert('No se pudo completar la limpieza local. No pulses sincronizar; solicita asistencia.');
  }
+};
+
+$('clearAllLocalRecords').onclick=async()=>{
+ if(!activeProfile?.is_primary_admin){
+  alert('Solo el administrador principal puede realizar esta limpieza.');
+  return;
+ }
+ if(!navigator.onLine){
+  alert('Conecta el teléfono a Internet antes de iniciar la limpieza. La aplicación cerrará la sesión al terminar.');
+  return;
+ }
+ const total=records.length;
+ const ok=confirm(`ATENCIÓN: se eliminarán TODOS los ${total} registros guardados en este teléfono, incluidos los importados desde respaldos. Las cuentas, dispositivos y configuración se conservarán. Después se cerrará la sesión para impedir que la sincronización vuelva a descargar registros antes de limpiar Supabase. ¿Confirmas?`);
+ if(!ok)return;
+ const second=prompt('Para confirmar escribe exactamente: BORRAR TODOS');
+ if(second!=='BORRAR TODOS'){
+  alert('Limpieza cancelada. No se modificó ningún registro.');
+  return;
+ }
+ const button=$('clearAllLocalRecords');
+ button.disabled=true;button.textContent='ELIMINANDO REGISTROS…';
+ try{
+  if(autoSyncTimer){clearInterval(autoSyncTimer);autoSyncTimer=null;}
+  if(autoSyncDebounce){clearTimeout(autoSyncDebounce);autoSyncDebounce=null;}
+  if(syncInFlight)await syncInFlight;
+  const tx=db.transaction('records','readwrite');
+  tx.objectStore('records').clear();
+  await new Promise((resolve,reject)=>{
+   tx.oncomplete=resolve;
+   tx.onerror=()=>reject(tx.error||new Error('No se pudieron eliminar los registros locales.'));
+   tx.onabort=()=>reject(tx.error||new Error('La limpieza local fue cancelada.'));
+  });
+  records=[];
+  localStorage.setItem('ca_demo_records','[]');
+  optionsCono();renderHistory();renderOccupancy();updateSyncStatus();
+  $('localCleanupReport').classList.remove('hidden');
+  $('localCleanupReport').textContent=`Limpieza local completada: ${total} registros eliminados. Se conservaron la cuenta, la huella del dispositivo y la configuración. Cerrando sesión para evitar una resincronización antes de limpiar Supabase.`;
+  if(supabase)await supabase.auth.signOut();
+  authUser=null;activeProfile=null;activeDevice=null;
+  $('appShell').classList.add('hidden');$('authGate').classList.remove('hidden');
+  $('authMessage').classList.remove('hidden');
+  $('authMessage').textContent='Almacenamiento local vacío. Mantén la sesión cerrada hasta que se eliminen y verifiquen los registros en Supabase.';
+  $('sync').textContent='● SESIÓN CERRADA — LIMPIEZA PENDIENTE EN SUPABASE';
+  alert(`Se eliminaron ${total} registros locales y se cerró la sesión. No vuelvas a iniciar sesión todavía. El siguiente paso es vaciar access_records en Supabase.`);
+ }catch(error){
+  $('localCleanupReport').classList.remove('hidden');
+  $('localCleanupReport').textContent='No se completó la limpieza local: '+(error?.message||error);
+  alert('No se pudo completar la limpieza. Mantén la sesión cerrada y no pulses sincronizar.');
+ }finally{button.disabled=false;button.textContent='ELIMINAR TODOS LOS REGISTROS DE ESTE TELÉFONO';}
 };
 
 $('syncNow').onclick=syncNow;
