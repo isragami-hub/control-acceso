@@ -120,6 +120,14 @@ hr{border:0;border-top:1px solid #46515b;margin:15px 0}
   <button class="secondary" id="refreshDevices">ACTUALIZAR DISPOSITIVOS</button>
   <div id="deviceList" class="cards" style="margin-top:10px"></div>
   <hr>
+  <h2>Restaurar respaldo</h2>
+  <p class="muted">Importa registros desde un archivo JSON de CONTROL DE ACCESO. Los registros existentes no se sobrescriben; los duplicados se omiten.</p>
+  <label for="restoreBackupFile">Seleccionar archivo de respaldo (.json)</label>
+  <input id="restoreBackupFile" type="file" accept=".json,application/json">
+  <button class="secondary" id="analyzeBackup" style="margin-top:10px">ANALIZAR RESPALDO</button>
+  <div id="restoreBackupReport" class="notice hidden" aria-live="polite" style="margin-top:10px"></div>
+  <button class="primary hidden" id="confirmRestoreBackup" style="margin-top:10px">CONFIRMAR IMPORTACIÓN</button>
+  <hr>
   <h2>Limpieza de registros de prueba</h2>
   <p class="muted">Elimina únicamente los 13 registros de prueba identificados. No afecta otros registros locales.</p>
   <button class="danger" id="removeTestRecords">ELIMINAR 13 REGISTROS DE PRUEBA DEL TELÉFONO</button>
@@ -712,6 +720,81 @@ $('exportBackup').onclick=()=>{
   alert('Respaldo descargado. Conserva este archivo fuera del teléfono.');
 
 };
+
+let analyzedRestore=null;
+function normalizeBackupRecord(source){
+ if(!source||typeof source!=='object'||Array.isArray(source))return null;
+ const required=['id','tipo','direccion','motivo','nombre','identificacion','cono','placa','modelo','comentarios','entry'];
+ if(required.some(key=>typeof source[key]!=='string')||!source.id.trim()||!source.entry.trim())return null;
+ if(typeof source.active!=='boolean')return null;
+ if(source.exit!==null&&source.exit!==undefined&&typeof source.exit!=='string')return null;
+ const record={
+  id:String(source.id),tipo:source.tipo,direccion:source.direccion,motivo:source.motivo,
+  nombre:source.nombre,identificacion:source.identificacion,cono:source.cono,placa:source.placa,
+  modelo:source.modelo,comentarios:source.comentarios,entry:source.entry,
+  exit:source.exit||null,active:source.active
+ };
+ if(source._created_by)record._created_by=String(source._created_by);
+ if(source._device_id)record._device_id=String(source._device_id);
+ return record;
+}
+$('analyzeBackup').onclick=async()=>{
+ const report=$('restoreBackupReport'),confirmButton=$('confirmRestoreBackup'),file=$('restoreBackupFile').files?.[0];
+ analyzedRestore=null;confirmButton.classList.add('hidden');report.classList.remove('hidden');
+ if(!activeProfile?.is_primary_admin){report.textContent='Solo el administrador principal puede restaurar respaldos.';return;}
+ if(!file){report.textContent='Selecciona primero un archivo JSON.';return;}
+ if(file.size>10*1024*1024){report.textContent='El archivo supera el límite de 10 MB. No se procesó.';return;}
+ try{
+  const parsed=JSON.parse(await file.text());
+  if(parsed?.app!=='CONTROL DE ACCESO'||parsed?.format!=='ca-backup-v1'||!Array.isArray(parsed.records))throw new Error('El archivo no corresponde a un respaldo compatible de CONTROL DE ACCESO.');
+  const seen=new Set(),valid=[];let invalid=0,duplicatesInFile=0;
+  for(const item of parsed.records){
+   const record=normalizeBackupRecord(item);
+   if(!record){invalid++;continue;}
+   if(seen.has(record.id)){duplicatesInFile++;continue;}
+   seen.add(record.id);valid.push(record);
+  }
+  if(!valid.length)throw new Error('El archivo no contiene registros válidos para importar.');
+  const {data:cloudRows,error}=await supabase.from('access_records').select('id');
+  if(error)throw new Error('No se pudo consultar Supabase para detectar duplicados: '+error.message);
+  const cloudSet=new Set((cloudRows||[]).map(row=>String(row.id)));
+  const localSet=new Set(records.map(row=>String(row.id)));
+  const candidates=valid.filter(row=>!cloudSet.has(row.id)&&!localSet.has(row.id));
+  const alreadyCloud=valid.filter(row=>cloudSet.has(row.id)).length;
+  const alreadyLocal=valid.filter(row=>localSet.has(row.id)).length;
+  analyzedRestore={records:candidates,fileName:file.name,counts:{total:parsed.records.length,valid:valid.length,invalid,duplicatesInFile,alreadyCloud,alreadyLocal,toImport:candidates.length}};
+  const c=analyzedRestore.counts;
+  report.textContent=`Archivo válido: ${file.name}. Registros en archivo: ${c.total}. Válidos: ${c.valid}. Inválidos: ${c.invalid}. Duplicados dentro del archivo: ${c.duplicatesInFile}. Ya existentes en Supabase: ${c.alreadyCloud}. Ya existentes en este teléfono: ${c.alreadyLocal}. Nuevos para importar: ${c.toImport}. No se modificará ningún registro existente.`;
+  if(c.toImport>0)confirmButton.classList.remove('hidden');
+  else report.textContent+=' No hay registros nuevos que importar.';
+ }catch(error){report.textContent='No se pudo analizar el respaldo: '+error.message;}
+};
+$('confirmRestoreBackup').onclick=async()=>{
+ if(!activeProfile?.is_primary_admin||!analyzedRestore)return;
+ const list=analyzedRestore.records;
+ if(!list.length)return;
+ const ok=confirm(`Se agregarán ${list.length} registros nuevos al teléfono. Los registros locales y de Supabase no se sobrescribirán. Los registros nuevos quedarán pendientes de sincronización y se enviarán automáticamente. ¿Continuar?`);
+ if(!ok)return;
+ const button=$('confirmRestoreBackup');button.disabled=true;
+ try{
+  const latestCloud=await supabase.from('access_records').select('id');
+  if(latestCloud.error)throw latestCloud.error;
+  const cloudSet=new Set((latestCloud.data||[]).map(row=>String(row.id)));
+  const localSet=new Set(records.map(row=>String(row.id)));
+  const fresh=list.filter(row=>!cloudSet.has(row.id)&&!localSet.has(row.id)).map(row=>({...row,_pendingInsert:true}));
+  if(!fresh.length){$('restoreBackupReport').textContent='No se importó ningún registro: todos ya existen en el teléfono o en Supabase.';analyzedRestore=null;button.classList.add('hidden');return;}
+  const oldRecords=records;
+  records=[...fresh,...records];
+  if(!await saveData()){records=oldRecords;throw new Error('No se pudo guardar la importación local. Los registros anteriores se conservaron.');}
+  optionsCono();renderHistory();renderOccupancy();
+  $('restoreBackupReport').textContent=`Importación local completada: ${fresh.length} registros agregados. Se conservaron todos los registros existentes. Los nuevos movimientos se enviarán a Supabase automáticamente.`;
+  button.classList.add('hidden');$('restoreBackupFile').value='';analyzedRestore=null;
+  queueAutomaticSync();
+ }catch(error){$('restoreBackupReport').textContent='No se completó la importación: '+error.message;}
+ finally{button.disabled=false;}
+};
+
+
 
 // ---------------- SUPABASE: AUTENTICACION, DISPOSITIVOS Y SINCRONIZACION MANUAL ----------------
 const SUPABASE_URL='https://petajuvyhqfmqvbrfugg.supabase.co';
