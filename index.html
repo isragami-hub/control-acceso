@@ -41,16 +41,27 @@ hr{border:0;border-top:1px solid #46515b;margin:15px 0}
   <div class="panel">
     <h1>Acceso a CONTROL DE ACCESO</h1>
     <p class="muted">Inicia sesión con tu cuenta autorizada. Los datos locales se conservan en este teléfono.</p>
-    <label for="authEmail">Correo electrónico</label>
-    <input id="authEmail" type="email" autocomplete="username" placeholder="correo@ejemplo.com">
-    <label for="authPassword">Contraseña</label>
-    <input id="authPassword" type="password" autocomplete="current-password" placeholder="Contraseña">
-    <label style="display:flex;gap:8px;align-items:flex-start;font-weight:400">
-      <input id="claimPrimaryDevice" type="checkbox" style="width:auto;margin-top:2px">
-      Este es el teléfono principal del administrador que ya fue autorizado previamente.
-    </label>
-    <div class="notice warn">Marca esa opción únicamente en el teléfono principal que ya tiene el registro autorizado en Supabase. Los demás teléfonos deben registrarse como dispositivos nuevos y esperar aprobación.</div>
-    <div class="actions"><button class="primary" id="loginButton">INICIAR SESIÓN</button></div>
+    <div id="loginFields">
+      <label for="authEmail">Correo electrónico</label>
+      <input id="authEmail" type="email" autocomplete="username" placeholder="correo@ejemplo.com">
+      <label for="authPassword">Contraseña</label>
+      <input id="authPassword" type="password" autocomplete="current-password" placeholder="Contraseña">
+      <label style="display:flex;gap:8px;align-items:flex-start;font-weight:400">
+        <input id="claimPrimaryDevice" type="checkbox" style="width:auto;margin-top:2px">
+        Este es el teléfono principal del administrador que ya fue autorizado previamente.
+      </label>
+      <div class="notice warn">Marca esa opción únicamente en el teléfono principal que ya tiene el registro autorizado en Supabase. Los demás teléfonos deben registrarse como dispositivos nuevos y esperar aprobación.</div>
+      <div class="actions"><button class="primary" id="loginButton">INICIAR SESIÓN</button></div>
+    </div>
+    <div id="passwordRecoveryPanel" class="hidden">
+      <h2>Restablecer contraseña</h2>
+      <p class="muted">El enlace de recuperación fue reconocido. Escribe y confirma tu nueva contraseña.</p>
+      <label for="newPassword">Nueva contraseña</label>
+      <input id="newPassword" type="password" autocomplete="new-password" placeholder="Nueva contraseña">
+      <label for="confirmNewPassword">Confirmar nueva contraseña</label>
+      <input id="confirmNewPassword" type="password" autocomplete="new-password" placeholder="Repite la nueva contraseña">
+      <div class="actions"><button class="primary" id="saveNewPasswordButton">GUARDAR NUEVA CONTRASEÑA</button></div>
+    </div>
     <div id="authMessage" class="notice hidden" aria-live="polite"></div>
   </div>
 </section>
@@ -802,6 +813,7 @@ const SUPABASE_ANON_KEY='sb_publishable_ZvN5u1tZgBipA79NLHSfng_OAZ9oIkn';
 const PRIMARY_DEVICE_FINGERPRINT='9b6a7f31-8c42-4d15-a903-6e2b51f47c80';
 const DEVICE_KEY='ca_device_fingerprint_v1';
 let authUser=null;
+let passwordRecoveryMode=false;
 let activeProfile=null;
 let activeDevice=null;
 let supabase=null;
@@ -809,6 +821,13 @@ let cloudIds=new Set();
 
 function showAuthMessage(message,isError=false){
  const box=$('authMessage');box.textContent=message;box.classList.remove('hidden','ok','warn');box.classList.add(isError?'warn':'ok');
+}
+function showPasswordRecovery(){
+ passwordRecoveryMode=true;
+ $('loginFields').classList.add('hidden');
+ $('passwordRecoveryPanel').classList.remove('hidden');
+ $('newPassword').value='';$('confirmNewPassword').value='';
+ showAuthMessage('Enlace de recuperación reconocido. Establece tu nueva contraseña.',false);
 }
 function getDeviceFingerprint(){
  let value=localStorage.getItem(DEVICE_KEY);
@@ -1207,9 +1226,31 @@ $('claimPrimaryDevice').onchange=()=>{
  }
 };
 supabase=createSupabaseClient();
+supabase.auth.onAuthStateChange((event,session)=>{
+ if(event==='PASSWORD_RECOVERY')showPasswordRecovery();
+});
+$('saveNewPasswordButton').onclick=async()=>{
+ const password=$('newPassword').value,confirmation=$('confirmNewPassword').value;
+ if(!password||password.length<8){showAuthMessage('La contraseña debe tener al menos 8 caracteres.',true);return;}
+ if(password!==confirmation){showAuthMessage('Las contraseñas no coinciden.',true);return;}
+ const button=$('saveNewPasswordButton');button.disabled=true;button.textContent='GUARDANDO…';
+ try{
+  const {error}=await supabase.auth.updateUser({password});
+  if(error)throw error;
+  await supabase.auth.signOut();
+  passwordRecoveryMode=false;
+  $('passwordRecoveryPanel').classList.add('hidden');
+  $('loginFields').classList.remove('hidden');
+  $('authPassword').value='';$('newPassword').value='';$('confirmNewPassword').value='';
+  showAuthMessage('Contraseña actualizada correctamente. Ahora inicia sesión con tu nueva contraseña.',false);
+ }catch(error){showAuthMessage('No se pudo actualizar la contraseña: '+(error?.message||error),true);}
+ finally{button.disabled=false;button.textContent='GUARDAR NUEVA CONTRASEÑA';}
+};
 (async()=>{
  try{
   const {data:{session}}=await supabase.auth.getSession();
+  const recoveryInUrl=(location.hash.includes('type=recovery')||new URLSearchParams(location.search).get('type')==='recovery');
+  if(passwordRecoveryMode||recoveryInUrl){showPasswordRecovery();return;}
   if(session?.user && localStorage.getItem(DEVICE_KEY)){
    // Solo se restaura automáticamente cuando este navegador ya tiene una huella de dispositivo.
    await enterAuthenticatedApp(session.user);
