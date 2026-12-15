@@ -37,6 +37,32 @@ hr{border:0;border-top:1px solid #46515b;margin:15px 0}
 </style></head>
 <body>
 <header><div class="brand">⬟ CONTROL DE ACCESO</div><div class="status" id="sync">● DEMOSTRACIÓN LOCAL</div><div class="status" id="sessionDiagnostic" style="width:100%;font-size:12px"></div></header>
+<script>
+/* Diagnóstico independiente: se ejecuta al construir el encabezado,
+   sin depender de la inicialización de Supabase ni del flujo de acceso. */
+(function(){
+ const output=document.getElementById('sessionDiagnostic');
+ if(!output)return;
+ try{
+  const key='sb-petajuvyhqfmqvbrfugg-auth-token';
+  const raw=window.localStorage.getItem(key);
+  let parsed=null,session=null;
+  if(raw){
+   try{parsed=JSON.parse(raw);session=parsed&&parsed.currentSession?parsed.currentSession:parsed;}catch(e){}
+  }
+  const keys=Object.keys(window.localStorage).filter(k=>k.startsWith('sb-')||k.toLowerCase().includes('auth-token'));
+  output.textContent='PRUEBA DIRECTA AL CARGAR: localStorage '+(window.localStorage?'disponible':'no disponible')+
+   '; clave Supabase '+(raw!==null?'PRESENTE':'AUSENTE')+
+   '; objeto de sesión '+(session&&session.user&&session.user.id?'PRESENTE':'AUSENTE')+
+   '; token acceso '+(session&&session.access_token?'PRESENTE':'AUSENTE')+
+   '; token renovación '+(session&&session.refresh_token?'PRESENTE':'AUSENTE')+
+   '; claves: '+(keys.length?keys.join(', '):'ninguna')+'.';
+ }catch(error){
+  output.textContent='PRUEBA DIRECTA AL CARGAR: error leyendo localStorage ('+(error&&error.name?error.name:'desconocido')+').';
+ }
+})();
+</script>
+
 <section id="authGate" style="max-width:850px;margin:18px auto;padding:16px">
   <div class="panel">
     <h1>Acceso a CONTROL DE ACCESO</h1>
