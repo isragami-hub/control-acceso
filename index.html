@@ -41,16 +41,27 @@ hr{border:0;border-top:1px solid #46515b;margin:15px 0}
   <div class="panel">
     <h1>Acceso a CONTROL DE ACCESO</h1>
     <p class="muted">Inicia sesión con tu cuenta autorizada. Los datos locales se conservan en este teléfono.</p>
-    <label for="authEmail">Correo electrónico</label>
-    <input id="authEmail" type="email" autocomplete="username" placeholder="correo@ejemplo.com">
-    <label for="authPassword">Contraseña</label>
-    <input id="authPassword" type="password" autocomplete="current-password" placeholder="Contraseña">
-    <label style="display:flex;gap:8px;align-items:flex-start;font-weight:400">
-      <input id="claimPrimaryDevice" type="checkbox" style="width:auto;margin-top:2px">
-      Este es el teléfono principal del administrador que ya fue autorizado previamente.
-    </label>
-    <div class="notice warn">Marca esa opción únicamente en el teléfono principal que ya tiene el registro autorizado en Supabase. Los demás teléfonos deben registrarse como dispositivos nuevos y esperar aprobación.</div>
-    <div class="actions"><button class="primary" id="loginButton">INICIAR SESIÓN</button></div>
+    <div id="loginFields">
+      <label for="authEmail">Correo electrónico</label>
+      <input id="authEmail" type="email" autocomplete="username" placeholder="correo@ejemplo.com">
+      <label for="authPassword">Contraseña</label>
+      <input id="authPassword" type="password" autocomplete="current-password" placeholder="Contraseña">
+      <label style="display:flex;gap:8px;align-items:flex-start;font-weight:400">
+        <input id="claimPrimaryDevice" type="checkbox" style="width:auto;margin-top:2px">
+        Este es el teléfono principal del administrador que ya fue autorizado previamente.
+      </label>
+      <div class="notice warn">Marca esa opción únicamente en el teléfono principal que ya tiene el registro autorizado en Supabase. Los demás teléfonos deben registrarse como dispositivos nuevos y esperar aprobación.</div>
+      <div class="actions"><button class="primary" id="loginButton">INICIAR SESIÓN</button></div>
+    </div>
+    <div id="passwordRecoveryPanel" class="hidden">
+      <h2>Restablecer contraseña</h2>
+      <p class="muted">El enlace de recuperación fue reconocido. Escribe y confirma tu nueva contraseña.</p>
+      <label for="newPassword">Nueva contraseña</label>
+      <input id="newPassword" type="password" autocomplete="new-password" placeholder="Nueva contraseña">
+      <label for="confirmNewPassword">Confirmar nueva contraseña</label>
+      <input id="confirmNewPassword" type="password" autocomplete="new-password" placeholder="Repite la nueva contraseña">
+      <div class="actions"><button class="primary" id="saveNewPasswordButton">GUARDAR NUEVA CONTRASEÑA</button></div>
+    </div>
     <div id="authMessage" class="notice hidden" aria-live="polite"></div>
   </div>
 </section>
@@ -120,9 +131,17 @@ hr{border:0;border-top:1px solid #46515b;margin:15px 0}
   <button class="secondary" id="refreshDevices">ACTUALIZAR DISPOSITIVOS</button>
   <div id="deviceList" class="cards" style="margin-top:10px"></div>
   <hr>
+  <h2>Restaurar respaldo</h2>
+  <p class="muted">Importa registros desde un archivo JSON de CONTROL DE ACCESO. Los registros existentes no se sobrescriben; los duplicados se omiten.</p>
+  <label for="restoreBackupFile">Seleccionar archivo de respaldo (.json)</label>
+  <input id="restoreBackupFile" type="file" accept=".json,application/json">
+  <button class="secondary" id="analyzeBackup" style="margin-top:10px">ANALIZAR RESPALDO</button>
+  <div id="restoreBackupReport" class="notice hidden" aria-live="polite" style="margin-top:10px"></div>
+  <button class="primary hidden" id="confirmRestoreBackup" style="margin-top:10px">CONFIRMAR IMPORTACIÓN</button>
+  <hr>
   <h2>Limpieza de registros de prueba</h2>
-  <p class="muted">Elimina únicamente los 13 registros de prueba identificados. No afecta otros registros locales.</p>
-  <button class="danger" id="removeTestRecords">ELIMINAR 13 REGISTROS DE PRUEBA DEL TELÉFONO</button>
+  <p class="muted">Herramienta de mantenimiento para vaciar todos los movimientos locales. Conserva cuentas, huella del dispositivo y configuración. Requiere cerrar sesión al terminar para evitar que la sincronización vuelva a descargar datos antes de limpiar Supabase.</p>
+  <button class="danger" id="clearAllLocalRecords">ELIMINAR TODOS LOS REGISTROS DE ESTE TELÉFONO</button>
   <div id="localCleanupReport" class="notice hidden" aria-live="polite"></div>
 </div>
 <div id="syncReport" class="notice hidden" aria-live="polite"></div>
@@ -667,25 +686,75 @@ $('searchExit').onclick=()=>{
 };
 function selectExit(r){selectedExit=r;$('exitConfirm').classList.remove('hidden');$('exitDetails').innerHTML=`<b>${escapeHtml(formatPersonName(r.nombre))}</b><br>${escapeHtml(r.direccion)}<br>${escapeHtml(r.modelo)}<br>Placa: ${escapeHtml(r.placa||'Sin placa')}<br>Identificador: ${escapeHtml(r.cono)}<br>Entrada: ${escapeHtml(r.entry)}<br><br>¿Confirma que este vehículo está saliendo?`;$('coneCheckLabel').classList.toggle('hidden',r.tipo!=='Automóvil');$('coneRecovered').checked=false}
 $('cancelExit').onclick=()=>{$('exitConfirm').classList.add('hidden');selectedExit=null};
+async function persistExitLocally(record){
+ // Guardar solo este registro en una transacción propia evita depender de
+ // reescribir toda la tabla para confirmar una salida sin conexión.
+ return new Promise((resolve,reject)=>{
+  if(!db) return reject(new Error('La base de datos local todavía no está disponible.'));
+  let tx;
+  try{
+   tx=db.transaction('records','readwrite');
+   tx.objectStore('records').put(record);
+  }catch(error){reject(error);return;}
+  tx.oncomplete=()=>resolve();
+  tx.onerror=()=>reject(tx.error||new Error('IndexedDB no pudo guardar la salida.'));
+  tx.onabort=()=>reject(tx.error||new Error('El guardado local de la salida fue cancelado.'));
+ });
+}
 $('confirmExit').onclick=async()=>{
- if(!selectedExit)return;
+ const button=$('confirmExit');
+ if(button.disabled)return;
+ if(!selectedExit){
+  $('exitDetails').textContent='Selecciona primero el vehículo que está saliendo.';
+  $('exitConfirm').classList.remove('hidden');
+  return;
+ }
  if(selectedExit.tipo==='Automóvil'&&selectedExit.cono!=='PENDIENTE'&&!$('coneRecovered').checked){
   alert('Confirma la recuperación física del cono para registrar la salida.');return;
  }
- const record=selectedExit, previous={active:record.active,exit:record.exit,pending:record._pendingExitCloud,pendingInsert:record._pendingInsert};
- record.active=false;record.exit=now();
- record._pendingExitCloud=true; // Toda salida debe confirmarse en la nube, aunque cloudIds esté desactualizado.
- if(!cloudIds.has(String(record.id)))record._pendingInsert=true; // Si la entrada aún no existe en la nube, se subirá ya cerrada.
- if(!await saveData()){
+ const record=records.find(r=>String(r.id)===String(selectedExit.id));
+ if(!record){alert('No se encontró el registro local. No se ha registrado la salida.');return;}
+ if(!record.active){alert('Este vehículo ya aparece como salido. Actualiza la búsqueda antes de continuar.');return;}
+ const previous={active:record.active,exit:record.exit,pending:record._pendingExitCloud,pendingInsert:record._pendingInsert};
+ button.disabled=true;button.textContent='GUARDANDO SALIDA…';
+ try{
+  record.active=false;
+  record.exit=now();
+  // Siempre se deja una marca de salida pendiente. Si la entrada aún no está
+  // en la nube, también se subirá el registro ya cerrado cuando vuelva Internet.
+  record._pendingExitCloud=true;
+  if(!cloudIds.has(String(record.id)))record._pendingInsert=true;
+  await persistExitLocally(record);
+  // Actualizar la copia auxiliar sin convertir un fallo de localStorage en
+  // un falso fallo de IndexedDB.
+  try{localStorage.setItem('ca_demo_records',JSON.stringify(records));}catch(storageError){console.warn('No se pudo actualizar la copia auxiliar local:',storageError);}
+  $('exitConfirm').classList.add('hidden');
+  $('exitResults').innerHTML='';
+  $('searchValue').value='';
+  selectedExit=null;
+  renderOccupancy();
+  renderHistory();
+  updateSyncStatus();
+  $('syncReport').classList.remove('hidden');
+  $('syncReport').textContent=navigator.onLine
+   ?'Salida guardada en este teléfono. Está pendiente de confirmación en Supabase.'
+   :'Salida guardada en este teléfono sin conexión. Se enviará a Supabase al recuperar Internet.';
+  alert(navigator.onLine
+   ?'Salida guardada en este teléfono. Se sincronizará automáticamente.'
+   :'Salida guardada en este teléfono sin conexión. Se enviará al recuperar Internet.');
+  setTab('ocupacion');
+  queueAutomaticSync();
+ }catch(error){
   record.active=previous.active;record.exit=previous.exit;
   if(previous.pending===undefined)delete record._pendingExitCloud;else record._pendingExitCloud=previous.pending;
   if(previous.pendingInsert===undefined)delete record._pendingInsert;else record._pendingInsert=previous.pendingInsert;
-  return;
+  console.error('No se pudo guardar localmente la salida:',error);
+  $('syncReport').classList.remove('hidden');
+  $('syncReport').textContent='ERROR: la salida no se guardó. El vehículo continúa marcado como ocupado. '+(error?.message||'');
+  alert('No se pudo guardar la salida en este teléfono. El vehículo sigue ocupado. No cierres la aplicación; vuelve a intentarlo.');
+ }finally{
+  button.disabled=false;button.textContent='CONFIRMAR SALIDA';
  }
- $('exitConfirm').classList.add('hidden');$('exitResults').innerHTML='';$('searchValue').value='';selectedExit=null;
- alert(navigator.onLine?'Salida guardada. Se sincronizará automáticamente.':'Salida guardada en este teléfono. Se enviará al recuperar Internet.');
- setTab('ocupacion');
- queueAutomaticSync();
 };
 function vehicleCard(r){return `<div class="vehicle"><strong>${escapeHtml(formatPersonName(r.nombre))}</strong><p>${escapeHtml(r.tipo)} · ${escapeHtml(r.modelo)}</p><p>Placa: ${escapeHtml(r.placa||'Sin placa')} · Identificador: ${escapeHtml(r.cono)}</p><small>Entrada: ${escapeHtml(r.entry)} ${r.exit?' · Salida: '+escapeHtml(r.exit):''}</small></div>`}
 function renderOccupancy(){let active=records.filter(r=>r.active),departed=records.filter(r=>!r.active&&new Date(r.exit).toDateString()===new Date().toDateString());['yellowMap','orangeMap','bikeMap'].forEach(k=>$(k).innerHTML='');for(let color of ['Amarillo','Anaranjado'])for(let n=1;n<=30;n++){let val=`${n} ${color}`,r=active.find(x=>x.cono===val),d=document.createElement('div');d.className='cone '+(color==='Amarillo'?'yellow':'orange')+(r?' occupied':'');d.textContent=n;d.title=r?`${r.nombre} — ${r.modelo}`:'Disponible';$(color==='Amarillo'?'yellowMap':'orangeMap').append(d)}for(let l of ['A','B','C','D','E']){let r=active.find(x=>x.cono===l),d=document.createElement('div');d.className='cone'+(r?' occupied':'');d.textContent=l;d.title=r?`${r.nombre} — ${r.modelo}`:'Disponible';$('bikeMap').append(d)}
@@ -713,12 +782,88 @@ $('exportBackup').onclick=()=>{
 
 };
 
+let analyzedRestore=null;
+function normalizeBackupRecord(source){
+ if(!source||typeof source!=='object'||Array.isArray(source))return null;
+ const required=['id','tipo','direccion','motivo','nombre','identificacion','cono','placa','modelo','comentarios','entry'];
+ if(required.some(key=>typeof source[key]!=='string')||!source.id.trim()||!source.entry.trim())return null;
+ if(typeof source.active!=='boolean')return null;
+ if(source.exit!==null&&source.exit!==undefined&&typeof source.exit!=='string')return null;
+ const record={
+  id:String(source.id),tipo:source.tipo,direccion:source.direccion,motivo:source.motivo,
+  nombre:source.nombre,identificacion:source.identificacion,cono:source.cono,placa:source.placa,
+  modelo:source.modelo,comentarios:source.comentarios,entry:source.entry,
+  exit:source.exit||null,active:source.active
+ };
+ if(source._created_by)record._created_by=String(source._created_by);
+ if(source._device_id)record._device_id=String(source._device_id);
+ return record;
+}
+$('analyzeBackup').onclick=async()=>{
+ const report=$('restoreBackupReport'),confirmButton=$('confirmRestoreBackup'),file=$('restoreBackupFile').files?.[0];
+ analyzedRestore=null;confirmButton.classList.add('hidden');report.classList.remove('hidden');
+ if(!activeProfile?.is_primary_admin){report.textContent='Solo el administrador principal puede restaurar respaldos.';return;}
+ if(!file){report.textContent='Selecciona primero un archivo JSON.';return;}
+ if(file.size>10*1024*1024){report.textContent='El archivo supera el límite de 10 MB. No se procesó.';return;}
+ try{
+  const parsed=JSON.parse(await file.text());
+  if(parsed?.app!=='CONTROL DE ACCESO'||parsed?.format!=='ca-backup-v1'||!Array.isArray(parsed.records))throw new Error('El archivo no corresponde a un respaldo compatible de CONTROL DE ACCESO.');
+  const seen=new Set(),valid=[];let invalid=0,duplicatesInFile=0;
+  for(const item of parsed.records){
+   const record=normalizeBackupRecord(item);
+   if(!record){invalid++;continue;}
+   if(seen.has(record.id)){duplicatesInFile++;continue;}
+   seen.add(record.id);valid.push(record);
+  }
+  if(!valid.length)throw new Error('El archivo no contiene registros válidos para importar.');
+  const {data:cloudRows,error}=await supabase.from('access_records').select('id');
+  if(error)throw new Error('No se pudo consultar Supabase para detectar duplicados: '+error.message);
+  const cloudSet=new Set((cloudRows||[]).map(row=>String(row.id)));
+  const localSet=new Set(records.map(row=>String(row.id)));
+  const candidates=valid.filter(row=>!cloudSet.has(row.id)&&!localSet.has(row.id));
+  const alreadyCloud=valid.filter(row=>cloudSet.has(row.id)).length;
+  const alreadyLocal=valid.filter(row=>localSet.has(row.id)).length;
+  analyzedRestore={records:candidates,fileName:file.name,counts:{total:parsed.records.length,valid:valid.length,invalid,duplicatesInFile,alreadyCloud,alreadyLocal,toImport:candidates.length}};
+  const c=analyzedRestore.counts;
+  report.textContent=`Archivo válido: ${file.name}. Registros en archivo: ${c.total}. Válidos: ${c.valid}. Inválidos: ${c.invalid}. Duplicados dentro del archivo: ${c.duplicatesInFile}. Ya existentes en Supabase: ${c.alreadyCloud}. Ya existentes en este teléfono: ${c.alreadyLocal}. Nuevos para importar: ${c.toImport}. No se modificará ningún registro existente.`;
+  if(c.toImport>0)confirmButton.classList.remove('hidden');
+  else report.textContent+=' No hay registros nuevos que importar.';
+ }catch(error){report.textContent='No se pudo analizar el respaldo: '+error.message;}
+};
+$('confirmRestoreBackup').onclick=async()=>{
+ if(!activeProfile?.is_primary_admin||!analyzedRestore)return;
+ const list=analyzedRestore.records;
+ if(!list.length)return;
+ const ok=confirm(`Se agregarán ${list.length} registros nuevos al teléfono. Los registros locales y de Supabase no se sobrescribirán. Los registros nuevos quedarán pendientes de sincronización y se enviarán automáticamente. ¿Continuar?`);
+ if(!ok)return;
+ const button=$('confirmRestoreBackup');button.disabled=true;
+ try{
+  const latestCloud=await supabase.from('access_records').select('id');
+  if(latestCloud.error)throw latestCloud.error;
+  const cloudSet=new Set((latestCloud.data||[]).map(row=>String(row.id)));
+  const localSet=new Set(records.map(row=>String(row.id)));
+  const fresh=list.filter(row=>!cloudSet.has(row.id)&&!localSet.has(row.id)).map(row=>({...row,_pendingInsert:true}));
+  if(!fresh.length){$('restoreBackupReport').textContent='No se importó ningún registro: todos ya existen en el teléfono o en Supabase.';analyzedRestore=null;button.classList.add('hidden');return;}
+  const oldRecords=records;
+  records=[...fresh,...records];
+  if(!await saveData()){records=oldRecords;throw new Error('No se pudo guardar la importación local. Los registros anteriores se conservaron.');}
+  optionsCono();renderHistory();renderOccupancy();
+  $('restoreBackupReport').textContent=`Importación local completada: ${fresh.length} registros agregados. Se conservaron todos los registros existentes. Los nuevos movimientos se enviarán a Supabase automáticamente.`;
+  button.classList.add('hidden');$('restoreBackupFile').value='';analyzedRestore=null;
+  queueAutomaticSync();
+ }catch(error){$('restoreBackupReport').textContent='No se completó la importación: '+error.message;}
+ finally{button.disabled=false;}
+};
+
+
+
 // ---------------- SUPABASE: AUTENTICACION, DISPOSITIVOS Y SINCRONIZACION MANUAL ----------------
 const SUPABASE_URL='https://petajuvyhqfmqvbrfugg.supabase.co';
 const SUPABASE_ANON_KEY='sb_publishable_ZvN5u1tZgBipA79NLHSfng_OAZ9oIkn';
 const PRIMARY_DEVICE_FINGERPRINT='9b6a7f31-8c42-4d15-a903-6e2b51f47c80';
 const DEVICE_KEY='ca_device_fingerprint_v1';
 let authUser=null;
+let passwordRecoveryMode=false;
 let activeProfile=null;
 let activeDevice=null;
 let supabase=null;
@@ -726,6 +871,13 @@ let cloudIds=new Set();
 
 function showAuthMessage(message,isError=false){
  const box=$('authMessage');box.textContent=message;box.classList.remove('hidden','ok','warn');box.classList.add(isError?'warn':'ok');
+}
+function showPasswordRecovery(){
+ passwordRecoveryMode=true;
+ $('loginFields').classList.add('hidden');
+ $('passwordRecoveryPanel').classList.remove('hidden');
+ $('newPassword').value='';$('confirmNewPassword').value='';
+ showAuthMessage('Enlace de recuperación reconocido. Establece tu nueva contraseña.',false);
 }
 function getDeviceFingerprint(){
  let value=localStorage.getItem(DEVICE_KEY);
@@ -742,7 +894,7 @@ function createSupabaseClient(){
   if(fingerprint)headers.set('x-device-id',fingerprint);
   return fetch(url,{...options,headers});
  };
- return window.supabase.createClient(SUPABASE_URL,SUPABASE_ANON_KEY,{global:{fetch:customFetch},auth:{persistSession:true,autoRefreshToken:true,detectSessionInUrl:true}});
+ return window.supabase.createClient(SUPABASE_URL,SUPABASE_ANON_KEY,{global:{fetch:customFetch},auth:{persistSession:true,autoRefreshToken:true,detectSessionInUrl:false}});
 }
 function localToCloud(r){
  return {
@@ -1065,6 +1217,55 @@ $('removeTestRecords').onclick=async()=>{
  }
 };
 
+$('clearAllLocalRecords').onclick=async()=>{
+ if(!activeProfile?.is_primary_admin){
+  alert('Solo el administrador principal puede realizar esta limpieza.');
+  return;
+ }
+ if(!navigator.onLine){
+  alert('Conecta el teléfono a Internet antes de iniciar la limpieza. La aplicación cerrará la sesión al terminar.');
+  return;
+ }
+ const total=records.length;
+ const ok=confirm(`ATENCIÓN: se eliminarán TODOS los ${total} registros guardados en este teléfono, incluidos los importados desde respaldos. Las cuentas, dispositivos y configuración se conservarán. Después se cerrará la sesión para impedir que la sincronización vuelva a descargar registros antes de limpiar Supabase. ¿Confirmas?`);
+ if(!ok)return;
+ const second=prompt('Para confirmar escribe exactamente: BORRAR TODOS');
+ if(second!=='BORRAR TODOS'){
+  alert('Limpieza cancelada. No se modificó ningún registro.');
+  return;
+ }
+ const button=$('clearAllLocalRecords');
+ button.disabled=true;button.textContent='ELIMINANDO REGISTROS…';
+ try{
+  if(autoSyncTimer){clearInterval(autoSyncTimer);autoSyncTimer=null;}
+  if(autoSyncDebounce){clearTimeout(autoSyncDebounce);autoSyncDebounce=null;}
+  if(syncInFlight)await syncInFlight;
+  const tx=db.transaction('records','readwrite');
+  tx.objectStore('records').clear();
+  await new Promise((resolve,reject)=>{
+   tx.oncomplete=resolve;
+   tx.onerror=()=>reject(tx.error||new Error('No se pudieron eliminar los registros locales.'));
+   tx.onabort=()=>reject(tx.error||new Error('La limpieza local fue cancelada.'));
+  });
+  records=[];
+  localStorage.setItem('ca_demo_records','[]');
+  optionsCono();renderHistory();renderOccupancy();updateSyncStatus();
+  $('localCleanupReport').classList.remove('hidden');
+  $('localCleanupReport').textContent=`Limpieza local completada: ${total} registros eliminados. Se conservaron la cuenta, la huella del dispositivo y la configuración. Cerrando sesión para evitar una resincronización antes de limpiar Supabase.`;
+  if(supabase)await supabase.auth.signOut();
+  authUser=null;activeProfile=null;activeDevice=null;
+  $('appShell').classList.add('hidden');$('authGate').classList.remove('hidden');
+  $('authMessage').classList.remove('hidden');
+  $('authMessage').textContent='Almacenamiento local vacío. Mantén la sesión cerrada hasta que se eliminen y verifiquen los registros en Supabase.';
+  $('sync').textContent='● SESIÓN CERRADA — LIMPIEZA PENDIENTE EN SUPABASE';
+  alert(`Se eliminaron ${total} registros locales y se cerró la sesión. No vuelvas a iniciar sesión todavía. El siguiente paso es vaciar access_records en Supabase.`);
+ }catch(error){
+  $('localCleanupReport').classList.remove('hidden');
+  $('localCleanupReport').textContent='No se completó la limpieza local: '+(error?.message||error);
+  alert('No se pudo completar la limpieza. Mantén la sesión cerrada y no pulses sincronizar.');
+ }finally{button.disabled=false;button.textContent='ELIMINAR TODOS LOS REGISTROS DE ESTE TELÉFONO';}
+};
+
 $('syncNow').onclick=syncNow;
 $('logoutButton').onclick=signOut;
 $('refreshDevices').onclick=loadAdminDevices;
@@ -1075,9 +1276,64 @@ $('claimPrimaryDevice').onchange=()=>{
  }
 };
 supabase=createSupabaseClient();
+supabase.auth.onAuthStateChange((event,session)=>{
+ if(event==='PASSWORD_RECOVERY')showPasswordRecovery();
+});
+// Procesa explícitamente los enlaces de recuperación. En algunas instalaciones PWA
+// el navegador abre la aplicación pero el evento PASSWORD_RECOVERY no llega a dispararse.
+async function processPasswordRecoveryLink(){
+ const hashParams=new URLSearchParams(location.hash.startsWith('#')?location.hash.slice(1):location.hash);
+ const queryParams=new URLSearchParams(location.search);
+ const type=hashParams.get('type')||queryParams.get('type');
+ const accessToken=hashParams.get('access_token')||queryParams.get('access_token');
+ const refreshToken=hashParams.get('refresh_token')||queryParams.get('refresh_token');
+ const code=queryParams.get('code');
+ const looksLikeRecovery=type==='recovery'||!!code;
+ if(type==='recovery'&&accessToken&&refreshToken){
+  showPasswordRecovery();
+  const {error}=await supabase.auth.setSession({access_token:accessToken,refresh_token:refreshToken});
+  if(error){showAuthMessage('El enlace llegó, pero no se pudo validar la sesión de recuperación: '+error.message+'. Solicita un enlace nuevo cuando Supabase permita enviarlo.',true);return true;}
+  try{history.replaceState(null,document.title,location.pathname+location.search.replace(/([?&])(access_token|refresh_token|type)=[^&]*/g,'').replace(/^\?&/,'?').replace(/[?&]$/,''));}catch(e){}
+  showPasswordRecovery();
+  return true;
+ }
+ if(code&&looksLikeRecovery){
+  showPasswordRecovery();
+  const {error}=await supabase.auth.exchangeCodeForSession(code);
+  if(error){showAuthMessage('No se pudo validar el enlace de recuperación: '+error.message+'. Solicita un enlace nuevo cuando Supabase permita enviarlo.',true);return true;}
+  try{history.replaceState(null,document.title,location.pathname);}catch(e){}
+  showPasswordRecovery();
+  return true;
+ }
+ if(type==='recovery'){
+  showPasswordRecovery();
+  showAuthMessage('Se detectó el enlace de recuperación, pero faltan los tokens de acceso. El enlace pudo abrirse incompleto. Solicita uno nuevo cuando se restablezca el límite de correo.',true);
+  return true;
+ }
+ return false;
+}
+$('saveNewPasswordButton').onclick=async()=>{
+ const password=$('newPassword').value,confirmation=$('confirmNewPassword').value;
+ if(!password||password.length<8){showAuthMessage('La contraseña debe tener al menos 8 caracteres.',true);return;}
+ if(password!==confirmation){showAuthMessage('Las contraseñas no coinciden.',true);return;}
+ const button=$('saveNewPasswordButton');button.disabled=true;button.textContent='GUARDANDO…';
+ try{
+  const {error}=await supabase.auth.updateUser({password});
+  if(error)throw error;
+  await supabase.auth.signOut();
+  passwordRecoveryMode=false;
+  $('passwordRecoveryPanel').classList.add('hidden');
+  $('loginFields').classList.remove('hidden');
+  $('authPassword').value='';$('newPassword').value='';$('confirmNewPassword').value='';
+  showAuthMessage('Contraseña actualizada correctamente. Ahora inicia sesión con tu nueva contraseña.',false);
+ }catch(error){showAuthMessage('No se pudo actualizar la contraseña: '+(error?.message||error),true);}
+ finally{button.disabled=false;button.textContent='GUARDAR NUEVA CONTRASEÑA';}
+};
 (async()=>{
  try{
+  if(await processPasswordRecoveryLink())return;
   const {data:{session}}=await supabase.auth.getSession();
+  if(passwordRecoveryMode){showPasswordRecovery();return;}
   if(session?.user && localStorage.getItem(DEVICE_KEY)){
    // Solo se restaura automáticamente cuando este navegador ya tiene una huella de dispositivo.
    await enterAuthenticatedApp(session.user);
