@@ -52,6 +52,14 @@ hr{border:0;border-top:1px solid #46515b;margin:15px 0}
       </label>
       <div class="notice warn">Marca esa opción únicamente en el teléfono principal que ya tiene el registro autorizado en Supabase. Los demás teléfonos deben registrarse como dispositivos nuevos y esperar aprobación.</div>
       <div class="actions"><button class="primary" id="loginButton">INICIAR SESIÓN</button></div>
+      <div class="actions"><button class="secondary" type="button" id="showForgotPasswordButton">¿OLVIDASTE TU CONTRASEÑA?</button></div>
+    </div>
+    <div id="requestRecoveryPanel" class="hidden">
+      <h2>Solicitar restablecimiento</h2>
+      <p class="muted">Escribe el correo de tu cuenta. Recibirás un enlace para crear una contraseña nueva.</p>
+      <label for="recoveryEmail">Correo electrónico</label>
+      <input id="recoveryEmail" type="email" autocomplete="email" placeholder="correo@ejemplo.com">
+      <div class="actions"><button class="primary" id="sendRecoveryEmailButton">ENVIAR ENLACE</button><button class="secondary" type="button" id="cancelRecoveryRequestButton">REGRESAR</button></div>
     </div>
     <div id="passwordRecoveryPanel" class="hidden">
       <h2>Restablecer contraseña</h2>
@@ -1227,13 +1235,55 @@ $('claimPrimaryDevice').onchange=()=>{
 };
 supabase=createSupabaseClient();
 supabase.auth.onAuthStateChange((event,session)=>{
- if(event==='PASSWORD_RECOVERY'){
-  showPasswordRecovery();
- }
+ if(event==='PASSWORD_RECOVERY') showPasswordRecovery();
 });
-// Supabase procesa el enlace de recuperación automáticamente mediante detectSessionInUrl:true.
-// No intercambiar ni establecer los tokens manualmente aquí: evita carreras con el SDK.
-async function processPasswordRecoveryLink(){ return false; }
+
+// La URL puede llegar con un error (por ejemplo otp_expired) o con una sesión
+// de recuperación ya procesada por Supabase. No se debe mostrar el formulario
+// de contraseña nueva si el enlace ya venció y no existe una sesión válida.
+function inspectRecoveryUrl(){
+ const params=new URLSearchParams(location.hash.replace(/^#/,'').replace(/^\?/,'') || location.search.replace(/^\?/,'') );
+ const errorCode=params.get('error_code');
+ const errorText=params.get('error_description')||params.get('error');
+ if(errorCode || params.get('error')){
+  const expired=errorCode==='otp_expired'||/expired|invalid/i.test(errorText||'');
+  showAuthMessage(expired
+   ?'El enlace de recuperación venció o ya fue utilizado. Solicita uno nuevo con “¿Olvidaste tu contraseña?”.'
+   :'No se pudo validar el enlace de recuperación. Solicita uno nuevo.',true);
+  // Limpia el fragmento para que Android no vuelva a procesar el enlace fallido.
+  history.replaceState(null,document.title,location.pathname+location.search);
+  return {hadError:true};
+ }
+ const isRecovery=params.get('type')==='recovery';
+ return {hadError:false,isRecovery};
+}
+
+$('showForgotPasswordButton').onclick=()=>{
+ $('loginFields').classList.add('hidden');
+ $('requestRecoveryPanel').classList.remove('hidden');
+ $('recoveryEmail').value=$('authEmail').value.trim();
+ $('authMessage').classList.add('hidden');
+};
+$('cancelRecoveryRequestButton').onclick=()=>{
+ $('requestRecoveryPanel').classList.add('hidden');
+ $('loginFields').classList.remove('hidden');
+};
+$('sendRecoveryEmailButton').onclick=async()=>{
+ const email=$('recoveryEmail').value.trim();
+ if(!email){showAuthMessage('Escribe el correo electrónico de tu cuenta.',true);return;}
+ const button=$('sendRecoveryEmailButton');button.disabled=true;button.textContent='ENVIANDO…';
+ try{
+  const redirectTo=location.origin+location.pathname;
+  const {error}=await supabase.auth.resetPasswordForEmail(email,{redirectTo});
+  if(error)throw error;
+  showAuthMessage('Si el correo corresponde a una cuenta, Supabase enviará un enlace. Ábrelo desde el mismo navegador y solicita uno nuevo si el enlace vence.',false);
+ }catch(error){
+  const msg=error?.message||String(error);
+  if(/rate limit|email rate limit/i.test(msg)) showAuthMessage('Supabase limitó temporalmente el envío de correos. No vuelvas a solicitarlo repetidamente; espera a que termine el límite y vuelve a intentarlo.',true);
+  else showAuthMessage('No se pudo enviar el enlace: '+msg,true);
+ }finally{button.disabled=false;button.textContent='ENVIAR ENLACE';}
+};
+
 $('saveNewPasswordButton').onclick=async()=>{
  const password=$('newPassword').value,confirmation=$('confirmNewPassword').value;
  if(!password||password.length<8){showAuthMessage('La contraseña debe tener al menos 8 caracteres.',true);return;}
@@ -1253,9 +1303,15 @@ $('saveNewPasswordButton').onclick=async()=>{
 };
 (async()=>{
  try{
-  if(await processPasswordRecoveryLink())return;
+  const recoveryUrl=inspectRecoveryUrl();
+  if(recoveryUrl.hadError)return;
+  // Espera a que el SDK procese el code/hash del enlace. El evento PASSWORD_RECOVERY
+  // puede ocurrir antes de esta consulta; por eso también comprobamos la sesión.
   const {data:{session}}=await supabase.auth.getSession();
-  if(passwordRecoveryMode){showPasswordRecovery();return;}
+  if(passwordRecoveryMode || (recoveryUrl.isRecovery && session?.user)){
+   showPasswordRecovery();
+   return;
+  }
   if(session?.user && localStorage.getItem(DEVICE_KEY)){
    // Solo se restaura automáticamente cuando este navegador ya tiene una huella de dispositivo.
    await enterAuthenticatedApp(session.user);
