@@ -1138,42 +1138,7 @@ const TEST_RECORD_IDS = [
  'mxao2g60aaat','mxao7b7nvj4u','mxapesvt2wmf','mxapzznvotgg',
  'mxi6igazl92m'
 ];
-$('removeTestRecords').onclick=async()=>{
- if(!activeProfile?.is_primary_admin){
-  alert('Solo el administrador principal puede realizar esta limpieza.');
-  return;
- }
- const found=records.filter(r=>TEST_RECORD_IDS.includes(String(r.id)));
- if(!found.length){
-  $('localCleanupReport').classList.remove('hidden');
-  $('localCleanupReport').textContent='No se encontraron registros de prueba en este teléfono. No se modificó ningún dato.';
-  return;
- }
- const ok=confirm(`Se eliminarán ${found.length} registros de prueba de este teléfono. Los demás registros permanecerán intactos. ¿Deseas continuar?`);
- if(!ok)return;
- try{
-  const tx=db.transaction('records','readwrite');
-  const store=tx.objectStore('records');
-  TEST_RECORD_IDS.forEach(testId=>store.delete(testId));
-  await new Promise((resolve,reject)=>{
-   tx.oncomplete=resolve;
-   tx.onerror=()=>reject(tx.error||new Error('No se pudieron eliminar los registros locales.'));
-   tx.onabort=()=>reject(tx.error||new Error('La limpieza local fue cancelada.'));
-  });
-  records=records.filter(r=>!TEST_RECORD_IDS.includes(String(r.id)));
-  localStorage.setItem('ca_demo_records',JSON.stringify(records));
-  optionsCono();
-  renderHistory();
-  renderOccupancy();
-  $('localCleanupReport').classList.remove('hidden');
-  $('localCleanupReport').textContent=`Limpieza local completada. Registros de prueba eliminados: ${found.length}. Registros locales conservados: ${records.length}.`;
-  alert(`Limpieza completada. Se eliminaron ${found.length} registros de prueba. Los demás registros se conservaron.`);
- }catch(error){
-  $('localCleanupReport').classList.remove('hidden');
-  $('localCleanupReport').textContent='No se completó la limpieza local: '+error.message;
-  alert('No se pudo completar la limpieza local. No pulses sincronizar; solicita asistencia.');
- }
-};
+// Se eliminó el manejador de limpieza de pruebas obsoleto: su botón ya no existe en la interfaz.
 
 $('clearAllLocalRecords').onclick=async()=>{
  if(!activeProfile?.is_primary_admin){
