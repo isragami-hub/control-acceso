@@ -51,11 +51,13 @@ hr{border:0;border-top:1px solid #46515b;margin:15px 0}
    try{parsed=JSON.parse(raw);session=parsed&&parsed.currentSession?parsed.currentSession:parsed;}catch(e){}
   }
   const keys=Object.keys(window.localStorage).filter(k=>k.startsWith('sb-')||k.toLowerCase().includes('auth-token'));
+  const deviceKey='ca_device_fingerprint_v1';
   output.textContent='PRUEBA DIRECTA AL CARGAR: localStorage '+(window.localStorage?'disponible':'no disponible')+
    '; clave Supabase '+(raw!==null?'PRESENTE':'AUSENTE')+
    '; objeto de sesión '+(session&&session.user&&session.user.id?'PRESENTE':'AUSENTE')+
    '; token acceso '+(session&&session.access_token?'PRESENTE':'AUSENTE')+
    '; token renovación '+(session&&session.refresh_token?'PRESENTE':'AUSENTE')+
+   '; huella de dispositivo '+(window.localStorage.getItem(deviceKey)?'PRESENTE':'AUSENTE')+
    '; claves: '+(keys.length?keys.join(', '):'ninguna')+'.';
  }catch(error){
   output.textContent='PRUEBA DIRECTA AL CARGAR: error leyendo localStorage ('+(error&&error.name?error.name:'desconocido')+').';
@@ -1452,6 +1454,10 @@ $('saveNewPasswordButton').onclick=async()=>{
   let session=null,sessionError=null;
   try{const result=await supabase.auth.getSession();session=result?.data?.session||null;sessionError=result?.error||null;}
   catch(error){sessionError=error;}
+  const sdkDiagnostic=' · SDK getSession: '+(session?.user?'SESIÓN RECUPERADA':sessionError?'ERROR: '+(sessionError.message||sessionError.name||'desconocido'):'NO DEVOLVIÓ SESIÓN')+
+   ' · huella: '+(localStorage.getItem(DEVICE_KEY)?'PRESENTE':'AUSENTE');
+  const diagnosticNode=$('sessionDiagnostic');
+  if(diagnosticNode)diagnosticNode.textContent+=' '+sdkDiagnostic;
   // Si el SDK no puede refrescar por falta de red, recupera la sesión persistida
   // solo para permitir el uso local previamente autorizado; no habilita escrituras en la nube.
   if(!session&&(!navigator.onLine||sessionError))session=readPersistedSessionFallback();
