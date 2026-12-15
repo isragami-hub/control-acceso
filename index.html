@@ -38,6 +38,26 @@ hr{border:0;border-top:1px solid #46515b;margin:15px 0}
 <body>
 <header><div class="brand">⬟ CONTROL DE ACCESO</div><div class="status" id="sync">● DEMOSTRACIÓN LOCAL</div><div class="status" id="sessionDiagnostic" style="width:100%;font-size:12px"></div></header>
 <script>
+/* Captura independiente de errores del JavaScript principal. No modifica datos. */
+(function(){
+ const node=()=>document.getElementById('sessionDiagnostic');
+ const report=(label,detail)=>{
+  const el=node();
+  if(el)el.textContent+=' | '+label+(detail?': '+String(detail).slice(0,220):'');
+ };
+ window.addEventListener('error',event=>{
+  report('ERROR JAVASCRIPT',event.message||event.error?.name||'error sin detalle');
+ });
+ window.addEventListener('unhandledrejection',event=>{
+  const reason=event.reason;
+  report('PROMESA RECHAZADA',reason?.message||reason?.name||String(reason||'sin detalle'));
+ });
+ window.__caDiagnosticReport=report;
+ report('V6: detector de errores instalado');
+})();
+</script>
+
+<script>
 /* Diagnóstico independiente: se ejecuta al construir el encabezado,
    sin depender de la inicialización de Supabase ni del flujo de acceso. */
 (function(){
@@ -267,8 +287,11 @@ async function saveData(){
 }
 
 try{
+ if(window.__caDiagnosticReport)window.__caDiagnosticReport('V6: iniciando IndexedDB');
  await initializeStorage();
+ if(window.__caDiagnosticReport)window.__caDiagnosticReport('V6: IndexedDB terminó');
 }catch(error){
+ if(window.__caDiagnosticReport)window.__caDiagnosticReport('V6: error en IndexedDB',error?.message||error);
  console.error('No se pudo inicializar IndexedDB:',error);
  $('sync').textContent='● ERROR AL INICIAR ALMACENAMIENTO';
  alert('No se pudo abrir la base de datos local. No registres entradas ni salidas. Conserva tu respaldo JSON y solicita asistencia.');
@@ -1390,7 +1413,9 @@ $('claimPrimaryDevice').onchange=()=>{
   alert('Este navegador ya tiene una huella de dispositivo guardada. No se cambiará automáticamente.');
  }
 };
+if(window.__caDiagnosticReport)window.__caDiagnosticReport('V6: preparando cliente Supabase');
 supabase=createSupabaseClient();
+if(window.__caDiagnosticReport)window.__caDiagnosticReport('V6: cliente Supabase creado');
 supabase.auth.onAuthStateChange((event,session)=>{
  if(event==='PASSWORD_RECOVERY')showPasswordRecovery();
 });
@@ -1445,6 +1470,7 @@ $('saveNewPasswordButton').onclick=async()=>{
  finally{button.disabled=false;button.textContent='GUARDAR NUEVA CONTRASEÑA';}
 };
 (async()=>{
+ if(window.__caDiagnosticReport)window.__caDiagnosticReport('V6: alcanzó recuperación automática');
  if(authBootstrapInProgress)return;authBootstrapInProgress=true;
  const diagnosticNode=$('sessionDiagnostic');
  const stage=(message)=>{if(diagnosticNode)diagnosticNode.textContent+=' | '+message;};
