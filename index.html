@@ -844,7 +844,7 @@ function createSupabaseClient(){
   if(fingerprint)headers.set('x-device-id',fingerprint);
   return fetch(url,{...options,headers});
  };
- return window.supabase.createClient(SUPABASE_URL,SUPABASE_ANON_KEY,{global:{fetch:customFetch},auth:{persistSession:true,autoRefreshToken:true,detectSessionInUrl:false}});
+ return window.supabase.createClient(SUPABASE_URL,SUPABASE_ANON_KEY,{global:{fetch:customFetch},auth:{persistSession:true,autoRefreshToken:true,detectSessionInUrl:true}});
 }
 function localToCloud(r){
  return {
@@ -1227,41 +1227,13 @@ $('claimPrimaryDevice').onchange=()=>{
 };
 supabase=createSupabaseClient();
 supabase.auth.onAuthStateChange((event,session)=>{
- if(event==='PASSWORD_RECOVERY')showPasswordRecovery();
+ if(event==='PASSWORD_RECOVERY'){
+  showPasswordRecovery();
+ }
 });
-// Procesa explícitamente los enlaces de recuperación. En algunas instalaciones PWA
-// el navegador abre la aplicación pero el evento PASSWORD_RECOVERY no llega a dispararse.
-async function processPasswordRecoveryLink(){
- const hashParams=new URLSearchParams(location.hash.startsWith('#')?location.hash.slice(1):location.hash);
- const queryParams=new URLSearchParams(location.search);
- const type=hashParams.get('type')||queryParams.get('type');
- const accessToken=hashParams.get('access_token')||queryParams.get('access_token');
- const refreshToken=hashParams.get('refresh_token')||queryParams.get('refresh_token');
- const code=queryParams.get('code');
- const looksLikeRecovery=type==='recovery'||!!code;
- if(type==='recovery'&&accessToken&&refreshToken){
-  showPasswordRecovery();
-  const {error}=await supabase.auth.setSession({access_token:accessToken,refresh_token:refreshToken});
-  if(error){showAuthMessage('El enlace llegó, pero no se pudo validar la sesión de recuperación: '+error.message+'. Solicita un enlace nuevo cuando Supabase permita enviarlo.',true);return true;}
-  try{history.replaceState(null,document.title,location.pathname+location.search.replace(/([?&])(access_token|refresh_token|type)=[^&]*/g,'').replace(/^\?&/,'?').replace(/[?&]$/,''));}catch(e){}
-  showPasswordRecovery();
-  return true;
- }
- if(code&&looksLikeRecovery){
-  showPasswordRecovery();
-  const {error}=await supabase.auth.exchangeCodeForSession(code);
-  if(error){showAuthMessage('No se pudo validar el enlace de recuperación: '+error.message+'. Solicita un enlace nuevo cuando Supabase permita enviarlo.',true);return true;}
-  try{history.replaceState(null,document.title,location.pathname);}catch(e){}
-  showPasswordRecovery();
-  return true;
- }
- if(type==='recovery'){
-  showPasswordRecovery();
-  showAuthMessage('Se detectó el enlace de recuperación, pero faltan los tokens de acceso. El enlace pudo abrirse incompleto. Solicita uno nuevo cuando se restablezca el límite de correo.',true);
-  return true;
- }
- return false;
-}
+// Supabase procesa el enlace de recuperación automáticamente mediante detectSessionInUrl:true.
+// No intercambiar ni establecer los tokens manualmente aquí: evita carreras con el SDK.
+async function processPasswordRecoveryLink(){ return false; }
 $('saveNewPasswordButton').onclick=async()=>{
  const password=$('newPassword').value,confirmation=$('confirmNewPassword').value;
  if(!password||password.length<8){showAuthMessage('La contraseña debe tener al menos 8 caracteres.',true);return;}
