@@ -862,6 +862,10 @@ const SUPABASE_URL='https://petajuvyhqfmqvbrfugg.supabase.co';
 const SUPABASE_ANON_KEY='sb_publishable_ZvN5u1tZgBipA79NLHSfng_OAZ9oIkn';
 const PRIMARY_DEVICE_FINGERPRINT='9b6a7f31-8c42-4d15-a903-6e2b51f47c80';
 const DEVICE_KEY='ca_device_fingerprint_v1';
+const AUTH_CONTEXT_CACHE_KEY='ca_approved_auth_context_v1';
+const SUPABASE_AUTH_STORAGE_KEY='sb-petajuvyhqfmqvbrfugg-auth-token';
+let offlineSessionMode=false;
+let authBootstrapInProgress=false;
 let authUser=null;
 let passwordRecoveryMode=false;
 let activeProfile=null;
@@ -894,7 +898,41 @@ function createSupabaseClient(){
   if(fingerprint)headers.set('x-device-id',fingerprint);
   return fetch(url,{...options,headers});
  };
- return window.supabase.createClient(SUPABASE_URL,SUPABASE_ANON_KEY,{global:{fetch:customFetch},auth:{persistSession:true,autoRefreshToken:true,detectSessionInUrl:false}});
+ // La sesión queda persistida en el almacenamiento local del navegador/PWA.
+ // No se borra ni se cierra automáticamente por fallos temporales de red.
+ return window.supabase.createClient(SUPABASE_URL,SUPABASE_ANON_KEY,{
+  global:{fetch:customFetch},
+  auth:{persistSession:true,autoRefreshToken:true,detectSessionInUrl:false,storage:window.localStorage,storageKey:SUPABASE_AUTH_STORAGE_KEY}
+ });
+}
+function saveApprovedAuthContext(user,profile,device){
+ if(!user?.id||profile?.active!==true||device?.status!=='approved')return;
+ try{localStorage.setItem(AUTH_CONTEXT_CACHE_KEY,JSON.stringify({userId:user.id,profile,device,deviceFingerprint:localStorage.getItem(DEVICE_KEY),savedAt:new Date().toISOString()}));}catch(error){console.warn('No se pudo guardar el contexto de acceso local:',error);}
+}
+function readApprovedAuthContext(user){
+ try{
+  const raw=localStorage.getItem(AUTH_CONTEXT_CACHE_KEY);if(!raw)return null;
+  const cached=JSON.parse(raw);
+  if(cached.userId!==user?.id||cached.deviceFingerprint!==localStorage.getItem(DEVICE_KEY)||cached.profile?.active!==true||cached.device?.status!=='approved')return null;
+  return cached;
+ }catch(error){return null;}
+}
+function readPersistedSessionFallback(){
+ try{
+  const raw=localStorage.getItem(SUPABASE_AUTH_STORAGE_KEY);if(!raw)return null;
+  const parsed=JSON.parse(raw);const session=parsed?.currentSession||parsed;
+  if(!session?.access_token||!session?.user?.id)return null;
+  return session;
+ }catch(error){return null;}
+}
+async function restoreOfflineApp(user){
+ const cached=readApprovedAuthContext(user);
+ if(!cached)return false;
+ authUser=user;activeProfile=cached.profile;activeDevice=cached.device;offlineSessionMode=true;
+ $('authGate').classList.add('hidden');$('appShell').classList.remove('hidden');
+ $('sync').textContent='● SIN CONEXIÓN · SESIÓN CONSERVADA';
+ syncState='offline';updateSyncStatus();renderHistory();renderOccupancy();
+ return true;
 }
 function localToCloud(r){
  return {
@@ -1011,7 +1049,7 @@ function updateSyncStatus(label){
  let header='● INDEXEDDB ACTIVO',stateText='Datos guardados en este teléfono.',color='var(--yellow)';
  if(authUser){
   if(syncState==='syncing'){header='● SINCRONIZANDO…';stateText='Enviando y consultando movimientos en Supabase…';color='var(--yellow)';}
-  else if(!navigator.onLine){header=`● SIN INTERNET · ${pending} PENDIENTES`;stateText='Sin conexión. Los cambios permanecen guardados en este teléfono y se enviarán al recuperar Internet.';color='var(--red)';}
+  else if(!navigator.onLine||offlineSessionMode){header=`● SESIÓN LOCAL · ${pending} PENDIENTES`;stateText='Sesión conservada en este teléfono. La conexión con Supabase se validará al recuperar Internet; los cambios permanecen guardados localmente.';color='var(--red)';}
   else if(syncState==='error'){header='● ERROR DE SINCRONIZACIÓN';stateText='No se pudo completar la sincronización. Se volverá a intentar automáticamente.';color='var(--red)';}
   else if(pending){header=`● ${pending} MOVIMIENTO(S) PENDIENTE(S)`;stateText='Hay movimientos esperando confirmación de Supabase.';color='var(--yellow)';}
   else if(syncState==='success'||label){header=label||'● SUPABASE SINCRONIZADO';stateText='Todos los movimientos de este teléfono están sincronizados.';color='var(--green)';}
@@ -1037,17 +1075,26 @@ function queueAutomaticSync(){
 }
 async function enterAuthenticatedApp(user){
  authUser=user;
+ if(!navigator.onLine){
+  if(await restoreOfflineApp(user))return;
+  throw new Error('Este teléfono no tiene conexión y todavía no cuenta con una autorización guardada para trabajar sin conexión. Conéctalo a Internet e inicia sesión una vez.');
+ }
  activeProfile=await checkProfile(user);
  if(!await ensureDevice(user,activeProfile))return;
+ saveApprovedAuthContext(user,activeProfile,activeDevice);
+ offlineSessionMode=false;
  $('authGate').classList.add('hidden');$('appShell').classList.remove('hidden');
  $('sync').textContent='● CONECTANDO A SUPABASE';
- await fetchCloudAndMerge();
+ try{await fetchCloudAndMerge();}catch(error){
+  if(await restoreOfflineApp(user))return;
+  throw error;
+ }
  updateSyncStatus();
  if(activeProfile.is_primary_admin)await loadAdminDevices();
  queueAutomaticSync();
  if(autoSyncTimer)clearInterval(autoSyncTimer);
  autoSyncTimer=setInterval(()=>{
-  if(document.visibilityState==='visible'&&navigator.onLine)syncNow({automatic:true});
+  if(document.visibilityState==='visible'&&navigator.onLine&&!offlineSessionMode)syncNow({automatic:true});
  },30000);
 }
 function cloudPayloadMatches(localRecord,cloudRecord){
@@ -1072,7 +1119,7 @@ async function syncNow(options={}){
   if(!automatic)alert('Inicia sesión desde un dispositivo aprobado antes de sincronizar.');
   return;
  }
- if(!navigator.onLine){updateSyncStatus();if(!automatic){$('syncReport').classList.remove('hidden');$('syncReport').textContent='Sin conexión. Los movimientos permanecen guardados en este teléfono y se enviarán al recuperar Internet.';}return;}
+ if(!navigator.onLine||offlineSessionMode){updateSyncStatus();if(!automatic){$('syncReport').classList.remove('hidden');$('syncReport').textContent='Sin conexión con Supabase. Los movimientos permanecen guardados en este teléfono y se enviarán al recuperar Internet.';}return;}
  if(syncInFlight)return syncInFlight;
  syncInFlight=(async()=>{
   const report=$('syncReport');
@@ -1143,12 +1190,23 @@ async function syncNow(options={}){
  })();
  return syncInFlight;
 }
-window.addEventListener('online',()=>{updateSyncStatus();queueAutomaticSync();});
+window.addEventListener('online',async()=>{
+ updateSyncStatus();
+ if(!authUser)return;
+ try{
+  const user=authUser;
+  activeProfile=await checkProfile(user);
+  if(!await ensureDevice(user,activeProfile)){offlineSessionMode=true;return;}
+  saveApprovedAuthContext(user,activeProfile,activeDevice);offlineSessionMode=false;
+  await fetchCloudAndMerge();queueAutomaticSync();
+ }catch(error){syncState='error';syncLastError=error?.message||'No se pudo validar el acceso al recuperar Internet.';updateSyncStatus();}
+});
 window.addEventListener('offline',()=>{syncState='offline';updateSyncStatus();});
 document.addEventListener('visibilitychange',()=>{
- if(document.visibilityState==='visible'&&authUser){updateSyncStatus();syncNow({automatic:true});}
+ if(document.visibilityState==='visible'&&authUser){updateSyncStatus();if(navigator.onLine&&!offlineSessionMode)syncNow({automatic:true});}
 });
 async function signOut(){
+ try{localStorage.removeItem(AUTH_CONTEXT_CACHE_KEY);}catch(error){}
  if(autoSyncTimer){clearInterval(autoSyncTimer);autoSyncTimer=null;}
  if(autoSyncDebounce){clearTimeout(autoSyncDebounce);autoSyncDebounce=null;}
  if(supabase)await supabase.auth.signOut();
@@ -1167,9 +1225,12 @@ $('loginButton').onclick=async()=>{
   if(!localStorage.getItem(DEVICE_KEY))getDeviceFingerprint();
   const {data,error}=await supabase.auth.signInWithPassword({email,password});
   if(error)throw error;
-  await enterAuthenticatedApp(data.user);
+  try{await enterAuthenticatedApp(data.user);}
+  catch(entryError){
+   if(!(await restoreOfflineApp(data.user)))throw entryError;
+  }
   $('authPassword').value='';
-  if(activeDevice?.status==='approved')showAuthMessage('Sesión iniciada correctamente.');
+  if(activeDevice?.status==='approved')showAuthMessage(offlineSessionMode?'Sesión conservada en este teléfono. Sin conexión con Supabase.':'Sesión iniciada correctamente.');
  }catch(error){showAuthMessage('No se pudo iniciar sesión: '+error.message,true);}
  finally{$('loginButton').disabled=false;$('loginButton').textContent='INICIAR SESIÓN';}
 };
@@ -1330,17 +1391,31 @@ $('saveNewPasswordButton').onclick=async()=>{
  finally{button.disabled=false;button.textContent='GUARDAR NUEVA CONTRASEÑA';}
 };
 (async()=>{
+ if(authBootstrapInProgress)return;authBootstrapInProgress=true;
  try{
   if(await processPasswordRecoveryLink())return;
-  const {data:{session}}=await supabase.auth.getSession();
+  let session=null,sessionError=null;
+  try{const result=await supabase.auth.getSession();session=result?.data?.session||null;sessionError=result?.error||null;}
+  catch(error){sessionError=error;}
+  // Si el SDK no puede refrescar por falta de red, recupera la sesión persistida
+  // solo para permitir el uso local previamente autorizado; no habilita escrituras en la nube.
+  if(!session&&(!navigator.onLine||sessionError))session=readPersistedSessionFallback();
   if(passwordRecoveryMode){showPasswordRecovery();return;}
-  if(session?.user && localStorage.getItem(DEVICE_KEY)){
-   // Solo se restaura automáticamente cuando este navegador ya tiene una huella de dispositivo.
-   await enterAuthenticatedApp(session.user);
+  if(session?.user&&localStorage.getItem(DEVICE_KEY)){
+   try{await enterAuthenticatedApp(session.user);}
+   catch(error){
+    console.warn('No se pudo validar la sesión en línea:',error);
+    if(!(await restoreOfflineApp(session.user)))showAuthMessage('No se pudo recuperar la sesión: '+(error?.message||'error de conexión')+'. Tus registros locales no se han eliminado. Conecta el teléfono e inténtalo de nuevo.',true);
+   }
   }else if(session?.user){
-   showAuthMessage('Tu sesión existe, pero este navegador aún no tiene una huella de dispositivo. Inicia sesión nuevamente y selecciona si este es el teléfono principal.',false);
+   showAuthMessage('Tu sesión existe, pero este navegador aún no tiene una huella de dispositivo. Inicia sesión una vez para autorizar este teléfono.',false);
+  }else if(sessionError&&!navigator.onLine){
+   showAuthMessage('Sin conexión. La sesión no está disponible en este teléfono. Conéctalo a Internet para validar el acceso. Los registros locales se conservan.',true);
   }
- }catch(error){console.error('No se pudo restaurar la sesión:',error);}
+ }catch(error){
+  console.error('No se pudo restaurar la sesión:',error);
+  showAuthMessage('No se pudo recuperar la sesión. Los registros locales se conservan. Verifica la conexión e inténtalo de nuevo.',true);
+ }finally{authBootstrapInProgress=false;}
 })();
 })();
 </script>
