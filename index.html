@@ -1446,17 +1446,29 @@ $('saveNewPasswordButton').onclick=async()=>{
 };
 (async()=>{
  if(authBootstrapInProgress)return;authBootstrapInProgress=true;
- // Mostrar el estado del almacenamiento antes de consultar Supabase,
- // incluso cuando existe sesión pero falta la huella del dispositivo.
+ const diagnosticNode=$('sessionDiagnostic');
+ const stage=(message)=>{if(diagnosticNode)diagnosticNode.textContent+=' | '+message;};
+ // Mostrar el estado del almacenamiento antes de consultar Supabase.
  showSessionStorageDiagnostic('Al abrir la aplicación');
  try{
-  if(await processPasswordRecoveryLink())return;
-  let session=null,sessionError=null;
-  try{const result=await supabase.auth.getSession();session=result?.data?.session||null;sessionError=result?.error||null;}
-  catch(error){sessionError=error;}
-  const sdkDiagnostic=' · SDK getSession: '+(session?.user?'SESIÓN RECUPERADA':sessionError?'ERROR: '+(sessionError.message||sessionError.name||'desconocido'):'NO DEVOLVIÓ SESIÓN')+
+  stage('PASO 1: iniciando revisión del enlace');
+  if(await processPasswordRecoveryLink()){stage('enlace de recuperación procesado');return;}
+  stage('PASO 2: enlace revisado; preparando getSession');
+  let session=null,sessionError=null,sessionTimedOut=false;
+  try{
+   const result=await Promise.race([
+    supabase.auth.getSession(),
+    new Promise((_,reject)=>setTimeout(()=>reject(new Error('TIEMPO AGOTADO: getSession no respondió en 8 segundos')),8000))
+   ]);
+   session=result?.data?.session||null;sessionError=result?.error||null;
+   stage('PASO 3: getSession terminó');
+  }catch(error){
+   sessionError=error;
+   sessionTimedOut=String(error?.message||'').includes('TIEMPO AGOTADO');
+   stage('PASO 3: '+(sessionTimedOut?'getSession quedó esperando más de 8 segundos':'getSession devolvió error: '+(error?.message||error)));
+  }
+  const sdkDiagnostic=' · SDK getSession: '+(session?.user?'SESIÓN RECUPERADA':sessionError?'SIN SESIÓN / '+(sessionError.message||sessionError.name||'error'):'NO DEVOLVIÓ SESIÓN')+
    ' · huella: '+(localStorage.getItem(DEVICE_KEY)?'PRESENTE':'AUSENTE');
-  const diagnosticNode=$('sessionDiagnostic');
   if(diagnosticNode)diagnosticNode.textContent+=' '+sdkDiagnostic;
   // Si el SDK no puede refrescar por falta de red, recupera la sesión persistida
   // solo para permitir el uso local previamente autorizado; no habilita escrituras en la nube.
