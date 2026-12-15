@@ -1418,6 +1418,9 @@ $('saveNewPasswordButton').onclick=async()=>{
 };
 (async()=>{
  if(authBootstrapInProgress)return;authBootstrapInProgress=true;
+ // Mostrar el estado del almacenamiento antes de consultar Supabase,
+ // incluso cuando existe sesión pero falta la huella del dispositivo.
+ showSessionStorageDiagnostic('Al abrir la aplicación');
  try{
   if(await processPasswordRecoveryLink())return;
   let session=null,sessionError=null;
