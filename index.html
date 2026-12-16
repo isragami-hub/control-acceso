@@ -1318,7 +1318,7 @@ const TEST_RECORD_IDS = [
  'mxao2g60aaat','mxao7b7nvj4u','mxapesvt2wmf','mxapzznvotgg',
  'mxi6igazl92m'
 ];
-$('removeTestRecords').onclick=async()=>{
+if($('removeTestRecords'))$('removeTestRecords').onclick=async()=>{
  if(!activeProfile?.is_primary_admin){
   alert('Solo el administrador principal puede realizar esta limpieza.');
   return;
