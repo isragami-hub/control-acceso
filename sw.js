@@ -1,5 +1,4 @@
-
-const CACHE_NAME = 'control-acceso-shell-v3';
+const CACHE_NAME = 'control-acceso-shell-v4';
 
 const APP_SHELL = [
   './',
@@ -49,7 +48,8 @@ self.addEventListener('fetch', event => {
     event.respondWith(
       (async () => {
         try {
-          const response = await fetch(request);
+          // Consultar la versión publicada, evitando reutilizar una respuesta HTTP antigua.
+          const response = await fetch(request, { cache: 'no-store' });
 
           if (response && response.ok && response.type === 'basic') {
             const cache = await caches.open(CACHE_NAME);
