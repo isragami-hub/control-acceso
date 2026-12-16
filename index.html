@@ -36,54 +36,7 @@ hr{border:0;border-top:1px solid #46515b;margin:15px 0}
 @media(min-width:650px){.gridcones{grid-template-columns:repeat(10,1fr)}.nav{grid-template-columns:repeat(4,1fr)}}
 </style></head>
 <body>
-<header><div class="brand">⬟ CONTROL DE ACCESO</div><div class="status" id="sync">● DEMOSTRACIÓN LOCAL</div><div class="status" id="sessionDiagnostic" style="width:100%;font-size:12px"></div></header>
-<script>
-/* Captura independiente de errores del JavaScript principal. No modifica datos. */
-(function(){
- const node=()=>document.getElementById('sessionDiagnostic');
- const report=(label,detail)=>{
-  const el=node();
-  if(el)el.textContent+=' | '+label+(detail?': '+String(detail).slice(0,220):'');
- };
- window.addEventListener('error',event=>{
-  report('ERROR JAVASCRIPT',event.message||event.error?.name||'error sin detalle');
- });
- window.addEventListener('unhandledrejection',event=>{
-  const reason=event.reason;
-  report('PROMESA RECHAZADA',reason?.message||reason?.name||String(reason||'sin detalle'));
- });
- window.__caDiagnosticReport=report;
- report('V6: detector de errores instalado');
-})();
-</script>
-
-<script>
-/* Diagnóstico independiente: se ejecuta al construir el encabezado,
-   sin depender de la inicialización de Supabase ni del flujo de acceso. */
-(function(){
- const output=document.getElementById('sessionDiagnostic');
- if(!output)return;
- try{
-  const key='sb-petajuvyhqfmqvbrfugg-auth-token';
-  const raw=window.localStorage.getItem(key);
-  let parsed=null,session=null;
-  if(raw){
-   try{parsed=JSON.parse(raw);session=parsed&&parsed.currentSession?parsed.currentSession:parsed;}catch(e){}
-  }
-  const keys=Object.keys(window.localStorage).filter(k=>k.startsWith('sb-')||k.toLowerCase().includes('auth-token'));
-  const deviceKey='ca_device_fingerprint_v1';
-  output.textContent='PRUEBA DIRECTA AL CARGAR: localStorage '+(window.localStorage?'disponible':'no disponible')+
-   '; clave Supabase '+(raw!==null?'PRESENTE':'AUSENTE')+
-   '; objeto de sesión '+(session&&session.user&&session.user.id?'PRESENTE':'AUSENTE')+
-   '; token acceso '+(session&&session.access_token?'PRESENTE':'AUSENTE')+
-   '; token renovación '+(session&&session.refresh_token?'PRESENTE':'AUSENTE')+
-   '; huella de dispositivo '+(window.localStorage.getItem(deviceKey)?'PRESENTE':'AUSENTE')+
-   '; claves: '+(keys.length?keys.join(', '):'ninguna')+'.';
- }catch(error){
-  output.textContent='PRUEBA DIRECTA AL CARGAR: error leyendo localStorage ('+(error&&error.name?error.name:'desconocido')+').';
- }
-})();
-</script>
+<header><div class="brand">⬟ CONTROL DE ACCESO</div><div class="status" id="sync">● DEMOSTRACIÓN LOCAL</div></header>
 
 <section id="authGate" style="max-width:850px;margin:18px auto;padding:16px">
   <div class="panel">
@@ -287,11 +240,8 @@ async function saveData(){
 }
 
 try{
- if(window.__caDiagnosticReport)window.__caDiagnosticReport('V6: iniciando IndexedDB');
  await initializeStorage();
- if(window.__caDiagnosticReport)window.__caDiagnosticReport('V6: IndexedDB terminó');
 }catch(error){
- if(window.__caDiagnosticReport)window.__caDiagnosticReport('V6: error en IndexedDB',error?.message||error);
  console.error('No se pudo inicializar IndexedDB:',error);
  $('sync').textContent='● ERROR AL INICIAR ALMACENAMIENTO';
  alert('No se pudo abrir la base de datos local. No registres entradas ni salidas. Conserva tu respaldo JSON y solicita asistencia.');
@@ -976,31 +926,6 @@ function readPersistedSessionFallback(){
   return session;
  }catch(error){return null;}
 }
-function getSessionStorageDiagnostic(){
- const result={localStorageAvailable:false,expectedKeyPresent:false,sessionObjectPresent:false,accessTokenPresent:false,refreshTokenPresent:false,matchingKeys:[]};
- try{
-  result.localStorageAvailable=true;
-  result.expectedKeyPresent=localStorage.getItem(SUPABASE_AUTH_STORAGE_KEY)!==null;
-  result.matchingKeys=Object.keys(localStorage).filter(key=>key.toLowerCase().includes('supabase')||key.toLowerCase().includes('auth-token')||key.startsWith('sb-'));
-  const raw=localStorage.getItem(SUPABASE_AUTH_STORAGE_KEY);
-  if(raw){
-   const parsed=JSON.parse(raw);
-   const stored=parsed?.currentSession||parsed;
-   result.sessionObjectPresent=!!stored?.user?.id;
-   result.accessTokenPresent=!!stored?.access_token;
-   result.refreshTokenPresent=!!stored?.refresh_token;
-  }
- }catch(error){result.storageError=String(error?.name||error);}
- return result;
-}
-function showSessionStorageDiagnostic(prefix='Diagnóstico de sesión'){
- const d=getSessionStorageDiagnostic();
- const keyList=d.matchingKeys.length?d.matchingKeys.join(', '):'ninguna';
- const message=`${prefix}: almacenamiento local ${d.localStorageAvailable?'disponible':'no disponible'}; clave de Supabase ${d.expectedKeyPresent?'presente':'AUSENTE'}; sesión ${d.sessionObjectPresent?'presente':'AUSENTE'}; token de acceso ${d.accessTokenPresent?'presente':'AUSENTE'}; token de renovación ${d.refreshTokenPresent?'presente':'AUSENTE'}; claves detectadas: ${keyList}.`;
- const el=$('sessionDiagnostic');
- if(el)el.textContent=message;
- return message;
-}
 async function restoreOfflineApp(user){
  const cached=readApprovedAuthContext(user);
  if(!cached)return false;
@@ -1306,7 +1231,6 @@ $('loginButton').onclick=async()=>{
    if(!(await restoreOfflineApp(data.user)))throw entryError;
   }
   $('authPassword').value='';
-  showSessionStorageDiagnostic('Después del inicio de sesión');
   if(activeDevice?.status==='approved')showAuthMessage(offlineSessionMode?'Sesión conservada en este teléfono. Sin conexión con Supabase.':'Sesión iniciada correctamente.');
  }catch(error){showAuthMessage('No se pudo iniciar sesión: '+error.message,true);}
  finally{$('loginButton').disabled=false;$('loginButton').textContent='INICIAR SESIÓN';}
@@ -1413,9 +1337,7 @@ $('claimPrimaryDevice').onchange=()=>{
   alert('Este navegador ya tiene una huella de dispositivo guardada. No se cambiará automáticamente.');
  }
 };
-if(window.__caDiagnosticReport)window.__caDiagnosticReport('V6: preparando cliente Supabase');
 supabase=createSupabaseClient();
-if(window.__caDiagnosticReport)window.__caDiagnosticReport('V6: cliente Supabase creado');
 supabase.auth.onAuthStateChange((event,session)=>{
  if(event==='PASSWORD_RECOVERY')showPasswordRecovery();
 });
@@ -1470,32 +1392,15 @@ $('saveNewPasswordButton').onclick=async()=>{
  finally{button.disabled=false;button.textContent='GUARDAR NUEVA CONTRASEÑA';}
 };
 (async()=>{
- if(window.__caDiagnosticReport)window.__caDiagnosticReport('V6: alcanzó recuperación automática');
  if(authBootstrapInProgress)return;authBootstrapInProgress=true;
- const diagnosticNode=$('sessionDiagnostic');
- const stage=(message)=>{if(diagnosticNode)diagnosticNode.textContent+=' | '+message;};
- // Mostrar el estado del almacenamiento antes de consultar Supabase.
- showSessionStorageDiagnostic('Al abrir la aplicación');
  try{
-  stage('PASO 1: iniciando revisión del enlace');
-  if(await processPasswordRecoveryLink()){stage('enlace de recuperación procesado');return;}
-  stage('PASO 2: enlace revisado; preparando getSession');
-  let session=null,sessionError=null,sessionTimedOut=false;
+  if(await processPasswordRecoveryLink())return;
+  let session=null,sessionError=null;
   try{
-   const result=await Promise.race([
-    supabase.auth.getSession(),
-    new Promise((_,reject)=>setTimeout(()=>reject(new Error('TIEMPO AGOTADO: getSession no respondió en 8 segundos')),8000))
-   ]);
-   session=result?.data?.session||null;sessionError=result?.error||null;
-   stage('PASO 3: getSession terminó');
-  }catch(error){
-   sessionError=error;
-   sessionTimedOut=String(error?.message||'').includes('TIEMPO AGOTADO');
-   stage('PASO 3: '+(sessionTimedOut?'getSession quedó esperando más de 8 segundos':'getSession devolvió error: '+(error?.message||error)));
-  }
-  const sdkDiagnostic=' · SDK getSession: '+(session?.user?'SESIÓN RECUPERADA':sessionError?'SIN SESIÓN / '+(sessionError.message||sessionError.name||'error'):'NO DEVOLVIÓ SESIÓN')+
-   ' · huella: '+(localStorage.getItem(DEVICE_KEY)?'PRESENTE':'AUSENTE');
-  if(diagnosticNode)diagnosticNode.textContent+=' '+sdkDiagnostic;
+   const result=await supabase.auth.getSession();
+   session=result?.data?.session||null;
+   sessionError=result?.error||null;
+  }catch(error){sessionError=error;}
   // Si el SDK no puede refrescar por falta de red, recupera la sesión persistida
   // solo para permitir el uso local previamente autorizado; no habilita escrituras en la nube.
   if(!session&&(!navigator.onLine||sessionError))session=readPersistedSessionFallback();
@@ -1510,9 +1415,6 @@ $('saveNewPasswordButton').onclick=async()=>{
    showAuthMessage('Tu sesión existe, pero este navegador aún no tiene una huella de dispositivo. Inicia sesión una vez para autorizar este teléfono.',false);
   }else if(sessionError&&!navigator.onLine){
    showAuthMessage('Sin conexión. La sesión no está disponible en este teléfono. Conéctalo a Internet para validar el acceso. Los registros locales se conservan.',true);
-   showSessionStorageDiagnostic('Al abrir la aplicación');
-  }else{
-   showAuthMessage(showSessionStorageDiagnostic('Al abrir la aplicación'),true);
   }
  }catch(error){
   console.error('No se pudo restaurar la sesión:',error);
