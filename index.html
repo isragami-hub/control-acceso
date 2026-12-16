@@ -1033,7 +1033,7 @@ async function loadAdminDevices(){
   $('operatorList').textContent='No se pudieron consultar los operadores: '+operatorError.message;
  }else{
   operatorNameById.clear();
-  if(authUser?.id)operatorNameById.set(String(authUser.id),activeProfile?.full_name||authUser.email||'Administrador principal');
+  if(authUser?.id)operatorNameById.set(String(authUser.id),'Administrador principal');
   (operators||[]).forEach(op=>{
    if(op.user_id&&op.full_name)operatorNameById.set(String(op.user_id),String(op.full_name));
   });
