@@ -123,7 +123,8 @@ hr{border:0;border-top:1px solid #46515b;margin:15px 0}
 </div>
 <div class="actions">
 <button class="primary" id="syncNow">SINCRONIZAR AHORA</button>
-<button class="secondary" id="exportBackup">DESCARGAR RESPALDO</button>
+<button class="secondary" id="exportExcel">DESCARGAR REPORTE EXCEL</button>
+<button class="secondary" id="exportBackup">DESCARGAR RESPALDO JSON</button>
 <button class="secondary" id="logoutButton">CERRAR SESIÓN</button>
 </div>
 <div id="adminDevices" class="notice hidden">
@@ -153,6 +154,7 @@ hr{border:0;border-top:1px solid #46515b;margin:15px 0}
 <div id="syncReport" class="notice hidden" aria-live="polite"></div>
 <div id="historyList" class="cards" style="margin-top:12px"></div></div></section>
 </main>
+<script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script>
 (async()=>{
@@ -781,6 +783,42 @@ function renderOccupancy(){let active=records.filter(r=>r.active),departed=recor
 $('pending').innerHTML=active.filter(r=>r.cono==='PENDIENTE').map(vehicleCard).join('')||'<small>No hay vehículos pendientes.</small>';$('departed').innerHTML=departed.map(vehicleCard).join('')||'<small>No hay salidas registradas hoy.</small>'}
 function renderHistory(){let q=($('historySearch').value||'').toUpperCase();$('historyList').innerHTML=records.filter(r=>String(r.nombre||'').toUpperCase().includes(q)||String(r.placa||'').toUpperCase().includes(q)).map(historyVehicleCard).join('')||'<small>No se encontraron registros.</small>'}
 $('historySearch').oninput=renderHistory;
+
+$('exportExcel').onclick=()=>{
+  if(!records.length){alert('No hay registros para exportar.');return;}
+  if(!window.XLSX){alert('No se pudo cargar el generador de Excel. Verifica tu conexión a Internet e inténtalo de nuevo.');return;}
+  const rows=records.map(r=>{
+    const entryDate=String(r.entry||'').split(',')[0]||'';
+    const entryTime=String(r.entry||'');
+    const entryResponsible=operatorLabel(r._created_by);
+    const exitValue=r.exit?`${r.exit} — ${operatorLabel(r._exit_created_by)}`:'';
+    return {
+      'Fecha':entryDate,
+      'Tipo de vehículo':r.tipo||'',
+      'Placas':r.placa||'',
+      'Nombre del visitante':r.nombre||'',
+      'Dirección':r.direccion||'',
+      'Motivo':r.motivo||'',
+      'Modelo':r.modelo||'',
+      'Identificación':r.identificacion||'',
+      'Cono / identificador':r.cono||'',
+      'Entrada (hora y responsable)':entryTime?`${entryTime} — ${entryResponsible}`:'',
+      'Salida (hora y responsable)':exitValue,
+      'Comentarios':r.comentarios||''
+    };
+  });
+  const worksheet=XLSX.utils.json_to_sheet(rows);
+  worksheet['!cols']=[
+    {wch:13},{wch:17},{wch:20},{wch:28},{wch:28},{wch:24},
+    {wch:25},{wch:22},{wch:18},{wch:48},{wch:48},{wch:32}
+  ];
+  worksheet['!autofilter']={ref:XLSX.utils.encode_range({s:{r:0,c:0},e:{r:rows.length,c:11}})};
+  worksheet['!freeze']={xSplit:0,ySplit:1,topLeftCell:'A2',activePane:'bottomLeft',state:'frozen'};
+  const workbook=XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(workbook,worksheet,'Movimientos');
+  const dateStamp=new Date().toISOString().slice(0,10);
+  XLSX.writeFile(workbook,`reporte_control_acceso_${dateStamp}.xlsx`);
+};
 
 $('exportBackup').onclick=()=>{
   const backup={
