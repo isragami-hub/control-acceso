@@ -127,6 +127,11 @@ hr{border:0;border-top:1px solid #46515b;margin:15px 0}
 <button class="secondary" id="logoutButton">CERRAR SESIÓN</button>
 </div>
 <div id="adminDevices" class="notice hidden">
+  <h2>Administrar operadores</h2>
+  <p class="muted">Consulta nombre, correo y dispositivos. El administrador principal no aparece en esta lista.</p>
+  <button class="secondary" id="refreshOperators">ACTUALIZAR OPERADORES</button>
+  <div id="operatorList" class="cards" style="margin-top:10px"></div>
+  <hr>
   <h2>Administrar dispositivos</h2>
   <p class="muted">Solo el administrador principal puede aprobar dispositivos nuevos.</p>
   <button class="secondary" id="refreshDevices">ACTUALIZAR DISPOSITIVOS</button>
@@ -613,6 +618,8 @@ $('saveEntry').onclick=async()=>{
   entry:now(),
   exit:null,
   active:true,
+  _created_by:authUser?.id||null,
+  _device_id:activeDevice?.id||null,
   _pendingInsert:true
  };
  records.unshift(data);
@@ -716,11 +723,12 @@ $('confirmExit').onclick=async()=>{
  const record=records.find(r=>String(r.id)===String(selectedExit.id));
  if(!record){alert('No se encontró el registro local. No se ha registrado la salida.');return;}
  if(!record.active){alert('Este vehículo ya aparece como salido. Actualiza la búsqueda antes de continuar.');return;}
- const previous={active:record.active,exit:record.exit,pending:record._pendingExitCloud,pendingInsert:record._pendingInsert};
+ const previous={active:record.active,exit:record.exit,exitCreatedBy:record._exit_created_by,pending:record._pendingExitCloud,pendingInsert:record._pendingInsert};
  button.disabled=true;button.textContent='GUARDANDO SALIDA…';
  try{
   record.active=false;
   record.exit=now();
+  record._exit_created_by=authUser?.id||null;
   // Siempre se deja una marca de salida pendiente. Si la entrada aún no está
   // en la nube, también se subirá el registro ya cerrado cuando vuelva Internet.
   record._pendingExitCloud=true;
@@ -747,6 +755,7 @@ $('confirmExit').onclick=async()=>{
   queueAutomaticSync();
  }catch(error){
   record.active=previous.active;record.exit=previous.exit;
+  if(previous.exitCreatedBy===undefined)delete record._exit_created_by;else record._exit_created_by=previous.exitCreatedBy;
   if(previous.pending===undefined)delete record._pendingExitCloud;else record._pendingExitCloud=previous.pending;
   if(previous.pendingInsert===undefined)delete record._pendingInsert;else record._pendingInsert=previous.pendingInsert;
   console.error('No se pudo guardar localmente la salida:',error);
@@ -757,10 +766,20 @@ $('confirmExit').onclick=async()=>{
   button.disabled=false;button.textContent='CONFIRMAR SALIDA';
  }
 };
+const operatorNameById=new Map();
+function operatorLabel(userId){
+ if(!userId)return 'No disponible (registro anterior)';
+ return operatorNameById.get(String(userId))||(authUser&&String(authUser.id)===String(userId)?(activeProfile?.full_name||authUser.email||'Operador actual'):'Operador');
+}
 function vehicleCard(r){return `<div class="vehicle"><strong>${escapeHtml(formatPersonName(r.nombre))}</strong><p>${escapeHtml(r.tipo)} · ${escapeHtml(r.modelo)}</p><p>Placa: ${escapeHtml(r.placa||'Sin placa')} · Identificador: ${escapeHtml(r.cono)}</p><small>Entrada: ${escapeHtml(r.entry)} ${r.exit?' · Salida: '+escapeHtml(r.exit):''}</small></div>`}
+function historyVehicleCard(r){
+ const entryBy=operatorLabel(r._created_by);
+ const exitBy=r.exit?operatorLabel(r._exit_created_by):'—';
+ return `<div class="vehicle"><strong>${escapeHtml(formatPersonName(r.nombre))}</strong><p>${escapeHtml(r.tipo)} · ${escapeHtml(r.modelo)}</p><p>Placa: ${escapeHtml(r.placa||'Sin placa')} · Identificador: ${escapeHtml(r.cono)}</p><p>Entrada: ${escapeHtml(r.entry)}</p><small>Registró entrada: ${escapeHtml(entryBy)}</small>${r.exit?`<p>Salida: ${escapeHtml(r.exit)}</p><small>Registró salida: ${escapeHtml(exitBy)}</small>`:''}</div>`;
+}
 function renderOccupancy(){let active=records.filter(r=>r.active),departed=records.filter(r=>!r.active&&new Date(r.exit).toDateString()===new Date().toDateString());['yellowMap','orangeMap','bikeMap'].forEach(k=>$(k).innerHTML='');for(let color of ['Amarillo','Anaranjado'])for(let n=1;n<=30;n++){let val=`${n} ${color}`,r=active.find(x=>x.cono===val),d=document.createElement('div');d.className='cone '+(color==='Amarillo'?'yellow':'orange')+(r?' occupied':'');d.textContent=n;d.title=r?`${r.nombre} — ${r.modelo}`:'Disponible';$(color==='Amarillo'?'yellowMap':'orangeMap').append(d)}for(let l of ['A','B','C','D','E']){let r=active.find(x=>x.cono===l),d=document.createElement('div');d.className='cone'+(r?' occupied':'');d.textContent=l;d.title=r?`${r.nombre} — ${r.modelo}`:'Disponible';$('bikeMap').append(d)}
 $('pending').innerHTML=active.filter(r=>r.cono==='PENDIENTE').map(vehicleCard).join('')||'<small>No hay vehículos pendientes.</small>';$('departed').innerHTML=departed.map(vehicleCard).join('')||'<small>No hay salidas registradas hoy.</small>'}
-function renderHistory(){let q=($('historySearch').value||'').toUpperCase();$('historyList').innerHTML=records.filter(r=>r.nombre.toUpperCase().includes(q)||r.placa.includes(q)).map(vehicleCard).join('')||'<small>No se encontraron registros.</small>'}
+function renderHistory(){let q=($('historySearch').value||'').toUpperCase();$('historyList').innerHTML=records.filter(r=>String(r.nombre||'').toUpperCase().includes(q)||String(r.placa||'').toUpperCase().includes(q)).map(historyVehicleCard).join('')||'<small>No se encontraron registros.</small>'}
 $('historySearch').oninput=renderHistory;
 
 $('exportBackup').onclick=()=>{
@@ -929,7 +948,7 @@ function readPersistedSessionFallback(){
 async function restoreOfflineApp(user){
  const cached=readApprovedAuthContext(user);
  if(!cached)return false;
- authUser=user;activeProfile=cached.profile;activeDevice=cached.device;offlineSessionMode=true;
+ authUser=user;activeProfile=cached.profile;activeDevice=cached.device;offlineSessionMode=true;operatorNameById.set(String(user.id),cached.profile?.full_name||user.email||'Operador actual');
  $('authGate').classList.add('hidden');$('appShell').classList.remove('hidden');
  $('sync').textContent='● SIN CONEXIÓN · SESIÓN CONSERVADA';
  syncState='offline';updateSyncStatus();renderHistory();renderOccupancy();
@@ -941,7 +960,8 @@ function localToCloud(r){
   visitor_name:r.nombre||'',identification:r.identificacion||'',identifier:r.cono||'',
   plate:r.placa||'',model:r.modelo||'',comments:r.comentarios||'',
   entry_time:r.entry||'',exit_time:r.exit||null,active:!!r.active,
-  created_by:r._created_by||null,device_id:r._device_id||null
+  created_by:r._created_by||null,device_id:r._device_id||null,
+  exit_created_by:r._exit_created_by||null
  };
 }
 function cloudToLocal(r){
@@ -950,7 +970,8 @@ function cloudToLocal(r){
   nombre:r.visitor_name||'',identificacion:r.identification||'',cono:r.identifier||'',
   placa:r.plate||'',modelo:r.model||'',comentarios:r.comments||'Sin comentarios',
   entry:r.entry_time||'',exit:r.exit_time||null,active:!!r.active,
-  _created_by:r.created_by||null,_device_id:r.device_id||null
+  _created_by:r.created_by||null,_device_id:r.device_id||null,
+  _exit_created_by:r.exit_created_by||null
  };
 }
 async function checkProfile(user){
@@ -986,7 +1007,7 @@ async function ensureDevice(user,profile){
 }
 async function fetchCloudAndMerge(){
  const {data,error}=await supabase.from('access_records')
-  .select('id,vehicle_type,address,reason,visitor_name,identification,identifier,plate,model,comments,entry_time,exit_time,active,created_by,device_id');
+  .select('id,vehicle_type,address,reason,visitor_name,identification,identifier,plate,model,comments,entry_time,exit_time,active,created_by,device_id,exit_created_by');
  if(error)throw error;
  const cloud=(data||[]).map(cloudToLocal);
  cloudIds=new Set(cloud.map(r=>String(r.id)));
@@ -1006,7 +1027,50 @@ async function fetchCloudAndMerge(){
 async function loadAdminDevices(){
  if(!activeProfile?.is_primary_admin)return;
  $('adminDevices').classList.remove('hidden');
- $('deviceList').innerHTML='<small>Consultando dispositivos…</small>';
+ $('operatorList').innerHTML='<small>Consultando operadores…</small>';
+ const {data:operators,error:operatorError}=await supabase.rpc('admin_list_operators');
+ if(operatorError){
+  $('operatorList').textContent='No se pudieron consultar los operadores: '+operatorError.message;
+ }else{
+  operatorNameById.clear();
+  if(authUser?.id)operatorNameById.set(String(authUser.id),activeProfile?.full_name||authUser.email||'Administrador principal');
+  (operators||[]).forEach(op=>{
+   if(op.user_id&&op.full_name)operatorNameById.set(String(op.user_id),String(op.full_name));
+  });
+  $('operatorList').innerHTML='';
+  const grouped=new Map();
+  (operators||[]).forEach(op=>{
+   const key=String(op.user_id);
+   if(!grouped.has(key))grouped.set(key,{...op,devices:[]});
+   if(op.device_id)grouped.get(key).devices.push(op);
+  });
+  grouped.forEach(op=>{
+   const card=document.createElement('div');card.className='vehicle';
+   const heading=document.createElement('strong');heading.textContent=op.full_name||'Operador sin nombre';
+   const email=document.createElement('p');email.textContent=op.email||'Correo no disponible';
+   const idText=document.createElement('small');idText.textContent='ID: '+op.user_id;
+   const accountState=document.createElement('p');accountState.textContent='Cuenta: '+(op.active?'Activa':'Inactiva');
+   const editLabel=document.createElement('label');editLabel.textContent='Nombre del operador';
+   const input=document.createElement('input');input.type='text';input.maxLength=100;input.value=op.full_name||'';input.placeholder='Nombre completo';
+   const save=document.createElement('button');save.className='primary';save.textContent='GUARDAR NOMBRE';
+   save.onclick=async()=>{
+    const fullName=input.value.trim();
+    if(!fullName){alert('Escribe el nombre del operador.');return;}
+    save.disabled=true;
+    const {error}=await supabase.rpc('admin_set_operator_name',{p_user_id:op.user_id,p_full_name:fullName});
+    if(error){alert('No se pudo guardar el nombre: '+error.message);save.disabled=false;return;}
+    alert('Nombre actualizado correctamente.');
+    await loadAdminDevices();
+   };
+   card.append(heading,email,idText,accountState,editLabel,input,save);
+   const deviceSummary=document.createElement('p');
+   deviceSummary.textContent=op.devices.length?'Dispositivos: '+op.devices.map(d=>(d.device_name||'Sin nombre')+' ('+(d.device_status||'sin estado')+')').join(', '):'Dispositivos: ninguno registrado';
+   card.append(deviceSummary);
+   $('operatorList').append(card);
+  });
+  if(!grouped.size)$('operatorList').innerHTML='<small>No hay operadores registrados.</small>';
+  renderHistory();
+ }
  const {data,error}=await supabase.from('devices')
   .select('id,user_id,device_name,device_fingerprint,status,created_at')
   .order('created_at',{ascending:false});
@@ -1016,7 +1080,7 @@ async function loadAdminDevices(){
   const card=document.createElement('div');card.className='vehicle';
   const state=document.createElement('p');state.textContent='Estado: '+device.status;
   const name=document.createElement('strong');name.textContent=device.device_name||'Dispositivo sin nombre';
-  const user=document.createElement('small');user.textContent='Usuario: '+device.user_id;
+  const user=document.createElement('small');user.textContent='Usuario: '+(operatorNameById.get(String(device.user_id))||device.user_id);
   card.append(name,state,user);
   if(device.status==='pending'){
    const approve=document.createElement('button');approve.className='primary';approve.textContent='APROBAR DISPOSITIVO';
@@ -1109,7 +1173,7 @@ function cloudPayloadMatches(localRecord,cloudRecord){
 }
 async function findCloudRecord(recordId){
  const {data,error}=await supabase.from('access_records')
-  .select('id,vehicle_type,address,reason,visitor_name,identification,identifier,plate,model,comments,entry_time,exit_time,active,created_by,device_id')
+  .select('id,vehicle_type,address,reason,visitor_name,identification,identifier,plate,model,comments,entry_time,exit_time,active,created_by,device_id,exit_created_by')
   .eq('id',recordId).maybeSingle();
  if(error)throw error;
  return data||null;
@@ -1128,7 +1192,7 @@ async function syncNow(options={}){
   if(!automatic){report.classList.remove('hidden');report.textContent='Sincronizando movimientos pendientes…';}
   try{
    const {data:cloudRows,error:readError}=await supabase.from('access_records')
-    .select('id,vehicle_type,address,reason,visitor_name,identification,identifier,plate,model,comments,entry_time,exit_time,active,created_by,device_id');
+    .select('id,vehicle_type,address,reason,visitor_name,identification,identifier,plate,model,comments,entry_time,exit_time,active,created_by,device_id,exit_created_by');
    if(readError)throw readError;
    const cloudById=new Map((cloudRows||[]).map(row=>[String(row.id),row]));
    cloudIds=new Set(cloudById.keys());
@@ -1161,7 +1225,7 @@ async function syncNow(options={}){
      if(cloudPayloadMatches(record,cloudRecord)){
       delete record._pendingInsert;duplicatesVerified++;
       if(record._pendingExitCloud){
-       const {error:closeError}=await supabase.rpc('close_access_record',{p_record_id:recordId,p_exit_time:record.exit||now()});
+       const {error:closeError}=await supabase.rpc('close_access_record',{p_record_id:recordId,p_exit_time:record.exit||now(),p_exit_created_by:record._exit_created_by||authUser.id});
        if(closeError){errors++;console.error('Error registrando salida '+recordId,closeError);}
        else{delete record._pendingExitCloud;closed++;}
       }
@@ -1170,7 +1234,7 @@ async function syncNow(options={}){
       console.error('El ID local ya existe en Supabase, pero sus datos no coinciden. Se conserva el registro local pendiente.',recordId);
      }
     }else if(record._pendingExitCloud){
-     const {error:closeError}=await supabase.rpc('close_access_record',{p_record_id:recordId,p_exit_time:record.exit||now()});
+     const {error:closeError}=await supabase.rpc('close_access_record',{p_record_id:recordId,p_exit_time:record.exit||now(),p_exit_created_by:record._exit_created_by||authUser.id});
      if(closeError){errors++;console.error('Error registrando salida '+recordId,closeError);}
      else{delete record._pendingExitCloud;closed++;}
     }
@@ -1331,6 +1395,7 @@ $('clearAllLocalRecords').onclick=async()=>{
 $('syncNow').onclick=syncNow;
 $('logoutButton').onclick=signOut;
 $('refreshDevices').onclick=loadAdminDevices;
+$('refreshOperators').onclick=loadAdminDevices;
 $('claimPrimaryDevice').onchange=()=>{
  if(!localStorage.getItem(DEVICE_KEY))return;
  if($('claimPrimaryDevice').checked&&localStorage.getItem(DEVICE_KEY)!==PRIMARY_DEVICE_FINGERPRINT){
