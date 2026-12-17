@@ -657,7 +657,7 @@ $('saveEntry').onclick=async()=>{
   $('direccionCatalogo').value='';
  $('comentarios').value='Sin comentarios';
  optionsCono();
- setTab('ocupacion');
+ setTab('operacion');
  queueAutomaticSync();
 };
 function escapeHtml(s){return String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
@@ -776,7 +776,7 @@ $('confirmExit').onclick=async()=>{
   alert(navigator.onLine
    ?'Salida guardada en este teléfono. Se sincronizará automáticamente.'
    :'Salida guardada en este teléfono sin conexión. Se enviará al recuperar Internet.');
-  setTab('ocupacion');
+  setTab('operacion');
   queueAutomaticSync();
  }catch(error){
   record.active=previous.active;record.exit=previous.exit;
