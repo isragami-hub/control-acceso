@@ -998,6 +998,9 @@ const PRIMARY_DEVICE_FINGERPRINT='9b6a7f31-8c42-4d15-a903-6e2b51f47c80';
 const DEVICE_KEY='ca_device_fingerprint_v1';
 const AUTH_CONTEXT_CACHE_KEY='ca_approved_auth_context_v1';
 const SUPABASE_AUTH_STORAGE_KEY='sb-petajuvyhqfmqvbrfugg-auth-token';
+const SESSION_START_KEY='ca_session_started_at_v1';
+const SESSION_DURATION_MS=12*60*60*1000;
+let sessionExpiryTimer=null;
 let offlineSessionMode=false;
 let authBootstrapInProgress=false;
 let authUser=null;
@@ -1009,6 +1012,27 @@ let cloudIds=new Set();
 
 function showAuthMessage(message,isError=false){
  const box=$('authMessage');box.textContent=message;box.classList.remove('hidden','ok','warn');box.classList.add(isError?'warn':'ok');
+}
+function getSessionStartedAt(){
+ let started=Number(localStorage.getItem(SESSION_START_KEY));
+ if(!Number.isFinite(started)||started<=0){
+  started=Date.now();
+  localStorage.setItem(SESSION_START_KEY,String(started));
+ }
+ return started;
+}
+async function enforceSessionLimit(){
+ if(!authUser)return false;
+ const expiresAt=getSessionStartedAt()+SESSION_DURATION_MS;
+ if(Date.now()<expiresAt)return false;
+ await signOut();
+ showAuthMessage('La sesión cumplió 12 horas y se cerró automáticamente. Inicia sesión nuevamente para continuar.',true);
+ return true;
+}
+function startSessionExpiryMonitor(){
+ if(sessionExpiryTimer)clearInterval(sessionExpiryTimer);
+ getSessionStartedAt();
+ sessionExpiryTimer=setInterval(()=>{enforceSessionLimit().catch(error=>console.error('No se pudo cerrar la sesión vencida:',error));},15000);
 }
 function showPasswordRecovery(){
  passwordRecoveryMode=true;
@@ -1062,7 +1086,7 @@ function readPersistedSessionFallback(){
 async function restoreOfflineApp(user){
  const cached=readApprovedAuthContext(user);
  if(!cached)return false;
- authUser=user;activeProfile=cached.profile;activeDevice=cached.device;offlineSessionMode=true;operatorNameById.set(String(user.id),cached.profile?.full_name||user.email||'Operador actual');
+ authUser=user;startSessionExpiryMonitor();activeProfile=cached.profile;activeDevice=cached.device;offlineSessionMode=true;operatorNameById.set(String(user.id),cached.profile?.full_name||user.email||'Operador actual');
  $('authGate').classList.add('hidden');$('appShell').classList.remove('hidden');applyRoleScreens();
  $('sync').textContent='● SIN CONEXIÓN · SESIÓN CONSERVADA';
  syncState='offline';updateSyncStatus();renderHistory();renderOperatorHistory();renderOccupancy();
@@ -1261,6 +1285,7 @@ function queueAutomaticSync(){
 }
 async function enterAuthenticatedApp(user){
  authUser=user;
+ startSessionExpiryMonitor();
  if(!navigator.onLine){
   if(await restoreOfflineApp(user))return;
   throw new Error('Este teléfono no tiene conexión y todavía no cuenta con una autorización guardada para trabajar sin conexión. Conéctalo a Internet e inicia sesión una vez.');
@@ -1389,10 +1414,13 @@ window.addEventListener('online',async()=>{
 });
 window.addEventListener('offline',()=>{syncState='offline';updateSyncStatus();});
 document.addEventListener('visibilitychange',()=>{
- if(document.visibilityState==='visible'&&authUser){updateSyncStatus();if(navigator.onLine&&!offlineSessionMode)syncNow({automatic:true});}
+ if(document.visibilityState==='visible'&&authUser){
+  enforceSessionLimit().then(expired=>{if(!expired){updateSyncStatus();if(navigator.onLine&&!offlineSessionMode)syncNow({automatic:true});}}).catch(error=>console.error('No se pudo validar el límite de sesión:',error));
+ }
 });
 async function signOut(){
- try{localStorage.removeItem(AUTH_CONTEXT_CACHE_KEY);}catch(error){}
+ try{localStorage.removeItem(AUTH_CONTEXT_CACHE_KEY);localStorage.removeItem(SESSION_START_KEY);}catch(error){}
+ if(sessionExpiryTimer){clearInterval(sessionExpiryTimer);sessionExpiryTimer=null;}
  if(autoSyncTimer){clearInterval(autoSyncTimer);autoSyncTimer=null;}
  if(autoSyncDebounce){clearTimeout(autoSyncDebounce);autoSyncDebounce=null;}
  if(supabase)await supabase.auth.signOut();
@@ -1411,6 +1439,7 @@ $('loginButton').onclick=async()=>{
   if(!localStorage.getItem(DEVICE_KEY))getDeviceFingerprint();
   const {data,error}=await supabase.auth.signInWithPassword({email,password});
   if(error)throw error;
+  localStorage.setItem(SESSION_START_KEY,String(Date.now()));
   try{await enterAuthenticatedApp(data.user);}
   catch(entryError){
    if(!(await restoreOfflineApp(data.user)))throw entryError;
@@ -1591,6 +1620,14 @@ $('saveNewPasswordButton').onclick=async()=>{
   // solo para permitir el uso local previamente autorizado; no habilita escrituras en la nube.
   if(!session&&(!navigator.onLine||sessionError))session=readPersistedSessionFallback();
   if(passwordRecoveryMode){showPasswordRecovery();return;}
+  if(session?.user){
+   const started=getSessionStartedAt();
+   if(Date.now()-started>=SESSION_DURATION_MS){
+    await signOut();
+    showAuthMessage('La sesión cumplió 12 horas y se cerró automáticamente. Inicia sesión nuevamente para continuar.',true);
+    return;
+   }
+  }
   if(session?.user&&localStorage.getItem(DEVICE_KEY)){
    try{await enterAuthenticatedApp(session.user);}
    catch(error){
