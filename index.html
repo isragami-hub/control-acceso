@@ -999,7 +999,8 @@ const DEVICE_KEY='ca_device_fingerprint_v1';
 const AUTH_CONTEXT_CACHE_KEY='ca_approved_auth_context_v1';
 const SUPABASE_AUTH_STORAGE_KEY='sb-petajuvyhqfmqvbrfugg-auth-token';
 const SESSION_START_KEY='ca_session_started_at_v1';
-const SESSION_DURATION_MS=12*60*60*1000;
+const OPERATOR_SESSION_DURATION_MS=12*60*60*1000;
+const ADMIN_SESSION_DURATION_MS=24*60*60*1000;
 let sessionExpiryTimer=null;
 let offlineSessionMode=false;
 let authBootstrapInProgress=false;
@@ -1021,12 +1022,17 @@ function getSessionStartedAt(){
  }
  return started;
 }
+function getSessionDurationMs(){
+ return activeProfile?.is_primary_admin===true?ADMIN_SESSION_DURATION_MS:OPERATOR_SESSION_DURATION_MS;
+}
+function getSessionDurationHours(){return getSessionDurationMs()===ADMIN_SESSION_DURATION_MS?24:12;}
 async function enforceSessionLimit(){
  if(!authUser)return false;
- const expiresAt=getSessionStartedAt()+SESSION_DURATION_MS;
+ const hours=getSessionDurationHours();
+ const expiresAt=getSessionStartedAt()+getSessionDurationMs();
  if(Date.now()<expiresAt)return false;
  await signOut();
- showAuthMessage('La sesión cumplió 12 horas y se cerró automáticamente. Inicia sesión nuevamente para continuar.',true);
+ showAuthMessage(`La sesión cumplió ${hours} horas y se cerró automáticamente. Inicia sesión nuevamente para continuar.`,true);
  return true;
 }
 function startSessionExpiryMonitor(){
@@ -1086,7 +1092,7 @@ function readPersistedSessionFallback(){
 async function restoreOfflineApp(user){
  const cached=readApprovedAuthContext(user);
  if(!cached)return false;
- authUser=user;startSessionExpiryMonitor();activeProfile=cached.profile;activeDevice=cached.device;offlineSessionMode=true;operatorNameById.set(String(user.id),cached.profile?.full_name||user.email||'Operador actual');
+ authUser=user;activeProfile=cached.profile;activeDevice=cached.device;startSessionExpiryMonitor();offlineSessionMode=true;operatorNameById.set(String(user.id),cached.profile?.full_name||user.email||'Operador actual');
  $('authGate').classList.add('hidden');$('appShell').classList.remove('hidden');applyRoleScreens();
  $('sync').textContent='● SIN CONEXIÓN · SESIÓN CONSERVADA';
  syncState='offline';updateSyncStatus();renderHistory();renderOperatorHistory();renderOccupancy();
@@ -1285,12 +1291,12 @@ function queueAutomaticSync(){
 }
 async function enterAuthenticatedApp(user){
  authUser=user;
- startSessionExpiryMonitor();
  if(!navigator.onLine){
   if(await restoreOfflineApp(user))return;
   throw new Error('Este teléfono no tiene conexión y todavía no cuenta con una autorización guardada para trabajar sin conexión. Conéctalo a Internet e inicia sesión una vez.');
  }
  activeProfile=await checkProfile(user);
+ startSessionExpiryMonitor();
  if(!await ensureDevice(user,activeProfile))return;
  saveApprovedAuthContext(user,activeProfile,activeDevice);
  offlineSessionMode=false;
@@ -1621,10 +1627,19 @@ $('saveNewPasswordButton').onclick=async()=>{
   if(!session&&(!navigator.onLine||sessionError))session=readPersistedSessionFallback();
   if(passwordRecoveryMode){showPasswordRecovery();return;}
   if(session?.user){
+   // Determina el rol antes de aplicar el plazo. En línea prevalece el perfil de Supabase;
+   // sin conexión se utiliza el perfil aprobado guardado en este dispositivo.
+   const cachedContext=readApprovedAuthContext(session.user);
+   activeProfile=cachedContext?.profile||null;
+   if(navigator.onLine){
+    try{activeProfile=await checkProfile(session.user);}
+    catch(profileError){if(!cachedContext)throw profileError;}
+   }
+   const hours=getSessionDurationHours();
    const started=getSessionStartedAt();
-   if(Date.now()-started>=SESSION_DURATION_MS){
+   if(Date.now()-started>=getSessionDurationMs()){
     await signOut();
-    showAuthMessage('La sesión cumplió 12 horas y se cerró automáticamente. Inicia sesión nuevamente para continuar.',true);
+    showAuthMessage(`La sesión cumplió ${hours} horas y se cerró automáticamente. Inicia sesión nuevamente para continuar.`,true);
     return;
    }
   }
