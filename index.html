@@ -11,7 +11,7 @@
 *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:16px Arial,sans-serif}
 header{padding:16px;background:#101418;border-bottom:3px solid var(--yellow);display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap}
 .brand{font-weight:800;letter-spacing:.5px}.status{font-size:13px;color:#a9e7bc}
-main{max-width:850px;margin:auto;padding:16px}.nav{display:grid;grid-template-columns:repeat(2,1fr);gap:10px;margin:10px 0 18px}
+main{max-width:850px;margin:auto;padding:16px}.nav{display:grid;grid-template-columns:repeat(2,1fr);gap:10px;margin:10px 0 18px}.main-nav{grid-template-columns:repeat(3,1fr)}.operation-nav{grid-template-columns:repeat(2,1fr);margin-top:0}
 button,.nav button{border:0;border-radius:10px;padding:14px 12px;font-size:16px;font-weight:700;cursor:pointer}
 .nav button{background:var(--panel2);color:white;min-height:64px}.nav button.active,.primary{background:var(--yellow);color:#171b20}
 .secondary{background:#424c55;color:white}.danger{background:#843b38;color:white}
@@ -33,7 +33,7 @@ small,.muted{color:var(--muted)}.actions{display:flex;gap:9px;flex-wrap:wrap;mar
 .cone.occupied{filter:saturate(.45) brightness(.58);outline:2px solid var(--green);outline-offset:-2px}
 .cone.off{background:#555;opacity:.55}
 hr{border:0;border-top:1px solid #46515b;margin:15px 0}
-@media(min-width:650px){.gridcones{grid-template-columns:repeat(10,1fr)}.nav{grid-template-columns:repeat(4,1fr)}}
+@media(min-width:650px){.gridcones{grid-template-columns:repeat(10,1fr)}.main-nav{grid-template-columns:repeat(3,1fr)}.operation-nav{grid-template-columns:repeat(4,1fr)}}
 </style></head>
 <body>
 <header><div class="brand">⬟ CONTROL DE ACCESO</div><div class="status" id="sync">● DEMOSTRACIÓN LOCAL</div></header>
@@ -67,10 +67,12 @@ hr{border:0;border-top:1px solid #46515b;margin:15px 0}
   </div>
 </section>
 <main id="appShell" class="hidden">
-<div class="nav">
-<button class="active" data-tab="entrada">ENTRADA</button><button data-tab="salida">SALIDA</button><button data-tab="ocupacion">OCUPACIÓN</button><button data-tab="historial">HISTORIAL</button>
+<div class="nav main-nav">
+<button class="active" data-tab="operacion">OPERACIÓN</button><button data-tab="reportes">REPORTES</button><button data-tab="administracion">ADMINISTRACIÓN</button>
 </div>
-<section id="entrada" class="view">
+<section id="operacion" class="screen view">
+<div class="nav operation-nav"><button class="active" data-opview="entrada">ENTRADA</button><button data-opview="salida">SALIDA</button><button data-opview="ocupacion">OCUPACIÓN</button><button data-opview="consultaOperativa">HISTORIAL</button></div>
+<section id="entrada" class="opview">
 <div class="panel"><h1>Registrar entrada</h1>
 <label>Tipo de vehículo</label><select id="tipo"><option value="Automóvil">Automóvil</option><option value="Motocicleta">Motocicleta</option></select>
 <div id="fields">
@@ -106,15 +108,15 @@ hr{border:0;border-top:1px solid #46515b;margin:15px 0}
 <div class="notice muted">Los campos marcados con * son obligatorios. Si no presenta identificación, escribe «Sin identificación». La placa es opcional.</div>
 <div class="actions"><button class="primary" id="saveEntry">GUARDAR ENTRADA</button></div>
 </div>
-</section>
-<section id="salida" class="view hidden"><div class="panel"><h1>Registrar salida</h1>
+</section><section id="salida" class="opview hidden"><div class="panel"><h1>Registrar salida</h1>
 <label>Buscar por</label><select id="searchType"><option value="cono">Cono (número y color)</option><option value="placa">Placa</option><option value="letra">Letra de motocicleta</option><option value="visitante">Nombre o datos del visitante</option></select>
 <div class="fieldrow"><div><label>Dato de búsqueda</label><input id="searchValue" placeholder="Escribe número, placa, letra o nombre"></div><button class="mic" data-mic="searchValue">🎙</button></div>
 <div class="actions"><button class="primary" id="searchExit">BUSCAR VEHÍCULO</button></div><div id="exitResults" class="cards"></div>
 <div id="exitConfirm" class="hidden"><div class="notice warn" id="exitDetails"></div><label id="coneCheckLabel" class="hidden"><input type="checkbox" id="coneRecovered" style="width:auto"> Confirmo que recuperé físicamente el cono.</label><div class="actions"><button class="secondary" id="cancelExit">REGRESAR</button><button class="primary" id="confirmExit">CONFIRMAR SALIDA</button></div></div>
-</div></section>
-<section id="ocupacion" class="view hidden"><div class="panel"><h1>Ocupación de identificadores</h1><h2>Conos amarillos</h2><div id="yellowMap" class="gridcones"></div><h2 style="margin-top:16px">Conos anaranjados</h2><div id="orangeMap" class="gridcones"></div><hr><h2>Motocicletas</h2><div id="bikeMap" class="gridcones"></div><hr><h2>Vehículos pendientes de identificador</h2><div id="pending" class="cards"></div><hr><h2>Vehículos con salida registrada hoy</h2><div id="departed" class="cards"></div></div></section>
-<section id="historial" class="view hidden"><div class="panel"><h1>Historial de movimientos</h1><p class="muted">Consulta y filtra los registros de entradas y salidas de vehículos.</p>
+</div></section><section id="ocupacion" class="opview hidden"><div class="panel"><h1>Ocupación de identificadores</h1><h2>Conos amarillos</h2><div id="yellowMap" class="gridcones"></div><h2 style="margin-top:16px">Conos anaranjados</h2><div id="orangeMap" class="gridcones"></div><hr><h2>Motocicletas</h2><div id="bikeMap" class="gridcones"></div><hr><h2>Vehículos pendientes de identificador</h2><div id="pending" class="cards"></div><hr><h2>Vehículos con salida registrada hoy</h2><div id="departed" class="cards"></div></div></section><section id="consultaOperativa" class="opview hidden"><div class="panel"><h1>Consulta de movimientos</h1><p class="muted">Consulta básica del historial. Los filtros avanzados y las descargas están en Reportes.</p><label for="operatorHistorySearch">Buscar por nombre, placas, dirección o identificación</label><input id="operatorHistorySearch" placeholder="Escribe el dato que deseas localizar"><div id="operatorHistoryCount" class="notice">Mostrando 0 movimientos</div><div id="operatorHistoryList" class="cards"></div></div></section>
+<div class="actions"><button class="secondary" id="syncNow">SINCRONIZAR AHORA</button><button class="secondary" id="logoutButton">CERRAR SESIÓN</button></div>
+</section>
+<section id="reportes" class="screen view hidden"><div class="panel"><h1>Reportes</h1><p class="muted">Consulta avanzada, filtros y exportación de movimientos.</p></div><section id="historial"><div class="panel"><h1>Historial de movimientos</h1><p class="muted">Consulta y filtra los registros de entradas y salidas de vehículos.</p>
 <label for="historySearch">Buscar por nombre, placas, dirección o identificación</label><input id="historySearch" placeholder="Escribe el dato que deseas localizar">
 <div class="fieldrow"><div><label for="historyFrom">Desde</label><input id="historyFrom" type="date"></div><div><label for="historyTo">Hasta</label><input id="historyTo" type="date"></div></div>
 <div class="fieldrow"><div><label for="historyStatus">Estado del movimiento</label><select id="historyStatus"><option value="all">Todos los movimientos</option><option value="active">Vehículos dentro</option><option value="closed">Vehículos con salida</option></select></div><div><label for="historyType">Tipo de vehículo</label><select id="historyType"><option value="all">Todos</option><option value="Automóvil">Automóvil</option><option value="Motocicleta">Motocicleta</option></select></div></div>
@@ -128,12 +130,14 @@ hr{border:0;border-top:1px solid #46515b;margin:15px 0}
   <div id="syncErrorText" class="muted hidden" style="margin-top:5px;color:#ffb3ae"></div>
 </div>
 <div class="actions">
-<button class="primary" id="syncNow">SINCRONIZAR AHORA</button>
 <button class="secondary" id="exportExcel">DESCARGAR REPORTE EXCEL</button>
-<button class="secondary" id="exportBackup">DESCARGAR RESPALDO JSON</button>
-<button class="secondary" id="logoutButton">CERRAR SESIÓN</button>
+
+
 </div>
-<div id="adminDevices" class="notice hidden">
+
+</div>
+<div id="syncReport" class="notice hidden" aria-live="polite"></div>
+<div id="historyList" class="cards" style="margin-top:12px"></div></div></section></section><section id="administracion" class="screen view hidden"><div class="panel"><h1>Administración</h1><p class="muted">Gestión de operadores, dispositivos y respaldos.</p><button class="secondary" id="exportBackup">DESCARGAR RESPALDO JSON</button></div><div id="adminDevices" class="notice hidden">
   <h2>Administrar operadores</h2>
   <p class="muted">Consulta nombre, correo y dispositivos. El administrador principal no aparece en esta lista.</p>
   <button class="secondary" id="refreshOperators">ACTUALIZAR OPERADORES</button>
@@ -155,10 +159,7 @@ hr{border:0;border-top:1px solid #46515b;margin:15px 0}
   <h2>Limpieza de registros de prueba</h2>
   <p class="muted">Herramienta de mantenimiento para vaciar todos los movimientos locales. Conserva cuentas, huella del dispositivo y configuración. Requiere cerrar sesión al terminar para evitar que la sincronización vuelva a descargar datos antes de limpiar Supabase.</p>
   <button class="danger" id="clearAllLocalRecords">ELIMINAR TODOS LOS REGISTROS DE ESTE TELÉFONO</button>
-  <div id="localCleanupReport" class="notice hidden" aria-live="polite"></div>
-</div>
-<div id="syncReport" class="notice hidden" aria-live="polite"></div>
-<div id="historyList" class="cards" style="margin-top:12px"></div></div></section>
+  <div id="localCleanupReport" class="notice hidden" aria-live="polite"></div></div></section>
 </main>
 <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
@@ -411,8 +412,15 @@ function parseMotorcycleLetter(text){
  const letter=words[spoken]||null;
  return letter?{kind:'letter',letter}:{kind:'invalid'};
 }
-function setTab(tab){document.querySelectorAll('.view').forEach(x=>x.classList.toggle('hidden',x.id!==tab));document.querySelectorAll('.nav button').forEach(x=>x.classList.toggle('active',x.dataset.tab===tab));if(tab==='ocupacion')renderOccupancy();if(tab==='historial')renderHistory()}
-document.querySelectorAll('.nav button').forEach(b=>b.onclick=()=>setTab(b.dataset.tab));
+function setTab(tab){
+ document.querySelectorAll('.screen.view').forEach(x=>x.classList.toggle('hidden',x.id!==tab));
+ document.querySelectorAll('.main-nav button').forEach(x=>x.classList.toggle('active',x.dataset.tab===tab));
+ if(tab==='operacion'){setOperationView('entrada');renderOccupancy();renderOperatorHistory();}
+ if((tab==='reportes'||tab==='administracion')&&!activeProfile?.is_primary_admin){setTab('operacion');return;}if(tab==='reportes')renderHistory();renderOperatorHistory();
+}
+function setOperationView(tab){document.querySelectorAll('.opview').forEach(x=>x.classList.toggle('hidden',x.id!==tab));document.querySelectorAll('.operation-nav button').forEach(x=>x.classList.toggle('active',x.dataset.opview===tab));if(tab==='ocupacion')renderOccupancy();if(tab==='consultaOperativa')renderOperatorHistory();}
+document.querySelectorAll('.main-nav button').forEach(b=>b.onclick=()=>setTab(b.dataset.tab));
+document.querySelectorAll('.operation-nav button').forEach(b=>b.onclick=()=>setOperationView(b.dataset.opview));
 function optionsCono(){
  const t=$('tipo').value,sel=$('cono');
  sel.innerHTML='';
@@ -750,7 +758,7 @@ $('confirmExit').onclick=async()=>{
   $('searchValue').value='';
   selectedExit=null;
   renderOccupancy();
-  renderHistory();
+  renderHistory();renderOperatorHistory();
   updateSyncStatus();
   $('syncReport').classList.remove('hidden');
   $('syncReport').textContent=navigator.onLine
@@ -787,6 +795,23 @@ function historyVehicleCard(r){
 }
 function renderOccupancy(){let active=records.filter(r=>r.active),departed=records.filter(r=>!r.active&&new Date(r.exit).toDateString()===new Date().toDateString());['yellowMap','orangeMap','bikeMap'].forEach(k=>$(k).innerHTML='');for(let color of ['Amarillo','Anaranjado'])for(let n=1;n<=30;n++){let val=`${n} ${color}`,r=active.find(x=>x.cono===val),d=document.createElement('div');d.className='cone '+(color==='Amarillo'?'yellow':'orange')+(r?' occupied':'');d.textContent=n;d.title=r?`${r.nombre} — ${r.modelo}`:'Disponible';$(color==='Amarillo'?'yellowMap':'orangeMap').append(d)}for(let l of ['A','B','C','D','E']){let r=active.find(x=>x.cono===l),d=document.createElement('div');d.className='cone'+(r?' occupied':'');d.textContent=l;d.title=r?`${r.nombre} — ${r.modelo}`:'Disponible';$('bikeMap').append(d)}
 $('pending').innerHTML=active.filter(r=>r.cono==='PENDIENTE').map(vehicleCard).join('')||'<small>No hay vehículos pendientes.</small>';$('departed').innerHTML=departed.map(vehicleCard).join('')||'<small>No hay salidas registradas hoy.</small>'}
+
+function applyRoleScreens(){
+ const isAdmin=!!activeProfile?.is_primary_admin;
+ const reportTab=document.querySelector('.main-nav button[data-tab="reportes"]');
+ const adminTab=document.querySelector('.main-nav button[data-tab="administracion"]');
+ if(reportTab)reportTab.classList.toggle('hidden',!isAdmin);
+ if(adminTab)adminTab.classList.toggle('hidden',!isAdmin);
+ if(!isAdmin){$('reportes').classList.add('hidden');$('administracion').classList.add('hidden');setTab('operacion');}
+}
+function renderOperatorHistory(){
+ const q=($('operatorHistorySearch').value||'').trim().toLocaleLowerCase('es-MX');
+ const found=records.filter(r=>[r.nombre,r.placa,r.direccion,r.identificacion,r.motivo,r.modelo,r.cono,r.tipo].join(' ').toLocaleLowerCase('es-MX').includes(q)).sort((a,b)=>historyEntryDate(b)-historyEntryDate(a));
+ $('operatorHistoryCount').textContent=`Mostrando ${found.length} movimientos`;
+ $('operatorHistoryList').innerHTML=found.map(historyVehicleCard).join('')||'<small>No se encontraron registros.</small>';
+}
+$('operatorHistorySearch').addEventListener('input',renderOperatorHistory);
+
 function historyEntryDate(record){
  const raw=String(record.entry||'').split(',')[0].trim();
  const m=raw.match(/^(\d{1,2})[\/.-](\d{1,2})[\/.-](\d{4})$/);
@@ -820,10 +845,11 @@ function renderHistory(){
 ['historySearch','historyFrom','historyTo','historyStatus','historyType'].forEach(id=>$(id).addEventListener(id==='historySearch'?'input':'change',renderHistory));
 $('clearHistoryFilters').onclick=()=>{
  $('historySearch').value='';$('historyFrom').value='';$('historyTo').value='';
- $('historyStatus').value='all';$('historyType').value='all';renderHistory();
+ $('historyStatus').value='all';$('historyType').value='all';renderHistory();renderOperatorHistory();
 };
 
 $('exportExcel').onclick=()=>{
+  if(!activeProfile?.is_primary_admin){alert('Solo el administrador principal puede descargar reportes.');return;}
   const exportRecords=filteredHistoryRecords();
   if(!exportRecords.length){alert('No hay registros que coincidan con los filtros para exportar.');return;}
   if(!window.XLSX){alert('No se pudo cargar el generador de Excel. Verifica tu conexión a Internet e inténtalo de nuevo.');return;}
@@ -861,6 +887,7 @@ $('exportExcel').onclick=()=>{
 };
 
 $('exportBackup').onclick=()=>{
+  if(!activeProfile?.is_primary_admin){alert('Solo el administrador principal puede descargar respaldos.');return;}
   const backup={
     app:'CONTROL DE ACCESO',
     format:'ca-backup-v1',
@@ -945,7 +972,7 @@ $('confirmRestoreBackup').onclick=async()=>{
   const oldRecords=records;
   records=[...fresh,...records];
   if(!await saveData()){records=oldRecords;throw new Error('No se pudo guardar la importación local. Los registros anteriores se conservaron.');}
-  optionsCono();renderHistory();renderOccupancy();
+  optionsCono();renderHistory();renderOperatorHistory();renderOccupancy();
   $('restoreBackupReport').textContent=`Importación local completada: ${fresh.length} registros agregados. Se conservaron todos los registros existentes. Los nuevos movimientos se enviarán a Supabase automáticamente.`;
   button.classList.add('hidden');$('restoreBackupFile').value='';analyzedRestore=null;
   queueAutomaticSync();
@@ -1027,9 +1054,9 @@ async function restoreOfflineApp(user){
  const cached=readApprovedAuthContext(user);
  if(!cached)return false;
  authUser=user;activeProfile=cached.profile;activeDevice=cached.device;offlineSessionMode=true;operatorNameById.set(String(user.id),cached.profile?.full_name||user.email||'Operador actual');
- $('authGate').classList.add('hidden');$('appShell').classList.remove('hidden');
+ $('authGate').classList.add('hidden');$('appShell').classList.remove('hidden');applyRoleScreens();
  $('sync').textContent='● SIN CONEXIÓN · SESIÓN CONSERVADA';
- syncState='offline';updateSyncStatus();renderHistory();renderOccupancy();
+ syncState='offline';updateSyncStatus();renderHistory();renderOperatorHistory();renderOccupancy();
  return true;
 }
 function localToCloud(r){
@@ -1147,7 +1174,7 @@ async function loadAdminDevices(){
    $('operatorList').append(card);
   });
   if(!grouped.size)$('operatorList').innerHTML='<small>No hay operadores registrados.</small>';
-  renderHistory();
+  renderHistory();renderOperatorHistory();
  }
  const {data,error}=await supabase.from('devices')
   .select('id,user_id,device_name,device_fingerprint,status,created_at')
@@ -1226,7 +1253,7 @@ async function enterAuthenticatedApp(user){
  if(!await ensureDevice(user,activeProfile))return;
  saveApprovedAuthContext(user,activeProfile,activeDevice);
  offlineSessionMode=false;
- $('authGate').classList.add('hidden');$('appShell').classList.remove('hidden');
+ $('authGate').classList.add('hidden');$('appShell').classList.remove('hidden');applyRoleScreens();
  $('sync').textContent='● CONECTANDO A SUPABASE';
  try{await fetchCloudAndMerge();}catch(error){
   if(await restoreOfflineApp(user))return;
@@ -1409,7 +1436,7 @@ if($('removeTestRecords'))$('removeTestRecords').onclick=async()=>{
   records=records.filter(r=>!TEST_RECORD_IDS.includes(String(r.id)));
   localStorage.setItem('ca_demo_records',JSON.stringify(records));
   optionsCono();
-  renderHistory();
+  renderHistory();renderOperatorHistory();
   renderOccupancy();
   $('localCleanupReport').classList.remove('hidden');
   $('localCleanupReport').textContent=`Limpieza local completada. Registros de prueba eliminados: ${found.length}. Registros locales conservados: ${records.length}.`;
@@ -1453,7 +1480,7 @@ $('clearAllLocalRecords').onclick=async()=>{
   });
   records=[];
   localStorage.setItem('ca_demo_records','[]');
-  optionsCono();renderHistory();renderOccupancy();updateSyncStatus();
+  optionsCono();renderHistory();renderOperatorHistory();renderOccupancy();updateSyncStatus();
   $('localCleanupReport').classList.remove('hidden');
   $('localCleanupReport').textContent=`Limpieza local completada: ${total} registros eliminados. Se conservaron la cuenta, la huella del dispositivo y la configuración. Cerrando sesión para evitar una resincronización antes de limpiar Supabase.`;
   if(supabase)await supabase.auth.signOut();
