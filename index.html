@@ -11,7 +11,8 @@
 *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:16px Arial,sans-serif}
 header{padding:16px;background:#101418;border-bottom:3px solid var(--yellow);display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap}
 .brand{font-weight:800;letter-spacing:.5px}.status{font-size:13px;color:#a9e7bc}
-main{max-width:850px;margin:auto;padding:16px}.nav{display:grid;grid-template-columns:repeat(2,1fr);gap:10px;margin:10px 0 18px}.main-nav{grid-template-columns:repeat(3,1fr)}.operation-nav{grid-template-columns:repeat(2,1fr);margin-top:0}
+main{max-width:850px;margin:auto;padding:16px}.nav{display:grid;grid-template-columns:repeat(2,1fr);gap:10px;margin:10px 0 18px}.main-nav{grid-template-columns:1fr;margin:8px 0 18px}.operation-nav{grid-template-columns:repeat(2,1fr);margin-top:0}
+.menu-wrap{position:relative;max-width:850px;margin:0 auto;padding:12px 16px 0}.menu-toggle{background:var(--panel2);color:white;border:1px solid #46515b;border-radius:9px;padding:11px 15px;font-size:15px;font-weight:700;min-height:44px}.main-nav{background:#20272e;border:1px solid #46515b;border-radius:12px;padding:10px;box-shadow:0 10px 24px #0008}.main-nav button{width:100%;text-align:left;min-height:50px}.menu-current{color:var(--muted);font-size:13px;margin-left:10px}
 button,.nav button{border:0;border-radius:10px;padding:14px 12px;font-size:16px;font-weight:700;cursor:pointer}
 .nav button{background:var(--panel2);color:white;min-height:64px}.nav button.active,.primary{background:var(--yellow);color:#171b20}
 .secondary{background:#424c55;color:white}.danger{background:#843b38;color:white}
@@ -33,7 +34,7 @@ small,.muted{color:var(--muted)}.actions{display:flex;gap:9px;flex-wrap:wrap;mar
 .cone.occupied{filter:saturate(.45) brightness(.58);outline:2px solid var(--green);outline-offset:-2px}
 .cone.off{background:#555;opacity:.55}
 hr{border:0;border-top:1px solid #46515b;margin:15px 0}
-@media(min-width:650px){.gridcones{grid-template-columns:repeat(10,1fr)}.main-nav{grid-template-columns:repeat(3,1fr)}.operation-nav{grid-template-columns:repeat(4,1fr)}}
+@media(min-width:650px){.gridcones{grid-template-columns:repeat(10,1fr)}.operation-nav{grid-template-columns:repeat(4,1fr)}}
 </style></head>
 <body>
 <header><div class="brand">⬟ CONTROL DE ACCESO</div><div class="status" id="sync">● DEMOSTRACIÓN LOCAL</div></header>
@@ -67,9 +68,11 @@ hr{border:0;border-top:1px solid #46515b;margin:15px 0}
   </div>
 </section>
 <main id="appShell" class="hidden">
-<div class="nav main-nav">
-<button class="active" data-tab="operacion">OPERACIÓN</button><button data-tab="reportes">REPORTES</button><button data-tab="administracion">ADMINISTRACIÓN</button>
-</div>
+<div class="menu-wrap">
+<button type="button" class="menu-toggle" id="menuToggle" aria-expanded="false" aria-controls="mainMenu">☰ MENÚ <span class="menu-current" id="currentScreenLabel">Operación</span></button>
+<nav class="nav main-nav hidden" id="mainMenu" aria-label="Navegación principal">
+<button class="active" type="button" data-tab="operacion">OPERACIÓN</button><button type="button" data-tab="reportes">REPORTES</button><button type="button" data-tab="administracion">ADMINISTRACIÓN</button>
+</nav></div>
 <section id="operacion" class="screen view">
 <div class="nav operation-nav"><button class="active" data-opview="entrada">ENTRADA</button><button data-opview="salida">SALIDA</button><button data-opview="ocupacion">OCUPACIÓN</button><button data-opview="consultaOperativa">HISTORIAL</button></div>
 <section id="entrada" class="opview">
@@ -412,14 +415,20 @@ function parseMotorcycleLetter(text){
  const letter=words[spoken]||null;
  return letter?{kind:'letter',letter}:{kind:'invalid'};
 }
+function closeMainMenu(){const menu=$('mainMenu'),toggle=$('menuToggle');if(menu)menu.classList.add('hidden');if(toggle)toggle.setAttribute('aria-expanded','false');}
 function setTab(tab){
+ if((tab==='reportes'||tab==='administracion')&&!activeProfile?.is_primary_admin){tab='operacion';}
  document.querySelectorAll('.screen.view').forEach(x=>x.classList.toggle('hidden',x.id!==tab));
  document.querySelectorAll('.main-nav button').forEach(x=>x.classList.toggle('active',x.dataset.tab===tab));
+ const labels={operacion:'Operación',reportes:'Reportes',administracion:'Administración'};if($('currentScreenLabel'))$('currentScreenLabel').textContent=labels[tab]||'Operación';closeMainMenu();
  if(tab==='operacion'){setOperationView('entrada');renderOccupancy();renderOperatorHistory();}
  if((tab==='reportes'||tab==='administracion')&&!activeProfile?.is_primary_admin){setTab('operacion');return;}if(tab==='reportes')renderHistory();renderOperatorHistory();
 }
 function setOperationView(tab){document.querySelectorAll('.opview').forEach(x=>x.classList.toggle('hidden',x.id!==tab));document.querySelectorAll('.operation-nav button').forEach(x=>x.classList.toggle('active',x.dataset.opview===tab));if(tab==='ocupacion')renderOccupancy();if(tab==='consultaOperativa')renderOperatorHistory();}
+$('menuToggle').addEventListener('click',()=>{const menu=$('mainMenu'),open=menu.classList.contains('hidden');menu.classList.toggle('hidden',!open);$('menuToggle').setAttribute('aria-expanded',String(open));});
 document.querySelectorAll('.main-nav button').forEach(b=>b.onclick=()=>setTab(b.dataset.tab));
+document.addEventListener('click',e=>{if(!$('mainMenu').classList.contains('hidden')&&!e.target.closest('.menu-wrap'))closeMainMenu();});
+document.addEventListener('keydown',e=>{if(e.key==='Escape')closeMainMenu();});
 document.querySelectorAll('.operation-nav button').forEach(b=>b.onclick=()=>setOperationView(b.dataset.opview));
 function optionsCono(){
  const t=$('tipo').value,sel=$('cono');
