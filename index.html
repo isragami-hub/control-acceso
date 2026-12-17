@@ -114,7 +114,13 @@ hr{border:0;border-top:1px solid #46515b;margin:15px 0}
 <div id="exitConfirm" class="hidden"><div class="notice warn" id="exitDetails"></div><label id="coneCheckLabel" class="hidden"><input type="checkbox" id="coneRecovered" style="width:auto"> Confirmo que recuperé físicamente el cono.</label><div class="actions"><button class="secondary" id="cancelExit">REGRESAR</button><button class="primary" id="confirmExit">CONFIRMAR SALIDA</button></div></div>
 </div></section>
 <section id="ocupacion" class="view hidden"><div class="panel"><h1>Ocupación de identificadores</h1><h2>Conos amarillos</h2><div id="yellowMap" class="gridcones"></div><h2 style="margin-top:16px">Conos anaranjados</h2><div id="orangeMap" class="gridcones"></div><hr><h2>Motocicletas</h2><div id="bikeMap" class="gridcones"></div><hr><h2>Vehículos pendientes de identificador</h2><div id="pending" class="cards"></div><hr><h2>Vehículos con salida registrada hoy</h2><div id="departed" class="cards"></div></div></section>
-<section id="historial" class="view hidden"><div class="panel"><h1>Historial de movimientos</h1><p class="muted">Consulta los registros de entradas y salidas de vehículos.</p><input id="historySearch" placeholder="Buscar por nombre o placa"><div class="notice" id="syncPanel" aria-live="polite" style="border-left:4px solid var(--yellow)">
+<section id="historial" class="view hidden"><div class="panel"><h1>Historial de movimientos</h1><p class="muted">Consulta y filtra los registros de entradas y salidas de vehículos.</p>
+<label for="historySearch">Buscar por nombre, placas, dirección o identificación</label><input id="historySearch" placeholder="Escribe el dato que deseas localizar">
+<div class="fieldrow"><div><label for="historyFrom">Desde</label><input id="historyFrom" type="date"></div><div><label for="historyTo">Hasta</label><input id="historyTo" type="date"></div></div>
+<div class="fieldrow"><div><label for="historyStatus">Estado del movimiento</label><select id="historyStatus"><option value="all">Todos los movimientos</option><option value="active">Vehículos dentro</option><option value="closed">Vehículos con salida</option></select></div><div><label for="historyType">Tipo de vehículo</label><select id="historyType"><option value="all">Todos</option><option value="Automóvil">Automóvil</option><option value="Motocicleta">Motocicleta</option></select></div></div>
+<div class="actions"><button class="secondary" id="clearHistoryFilters" type="button">LIMPIAR FILTROS</button></div>
+<div class="notice" id="historyCount" aria-live="polite">Mostrando 0 movimientos</div>
+<div class="notice" id="syncPanel" aria-live="polite" style="border-left:4px solid var(--yellow)">
   <h2 style="margin-bottom:8px">Estado de sincronización</h2>
   <div id="syncStateText" style="font-weight:700">Esperando conexión…</div>
   <div id="syncPendingText" class="muted" style="margin-top:5px">Movimientos pendientes: —</div>
@@ -781,13 +787,47 @@ function historyVehicleCard(r){
 }
 function renderOccupancy(){let active=records.filter(r=>r.active),departed=records.filter(r=>!r.active&&new Date(r.exit).toDateString()===new Date().toDateString());['yellowMap','orangeMap','bikeMap'].forEach(k=>$(k).innerHTML='');for(let color of ['Amarillo','Anaranjado'])for(let n=1;n<=30;n++){let val=`${n} ${color}`,r=active.find(x=>x.cono===val),d=document.createElement('div');d.className='cone '+(color==='Amarillo'?'yellow':'orange')+(r?' occupied':'');d.textContent=n;d.title=r?`${r.nombre} — ${r.modelo}`:'Disponible';$(color==='Amarillo'?'yellowMap':'orangeMap').append(d)}for(let l of ['A','B','C','D','E']){let r=active.find(x=>x.cono===l),d=document.createElement('div');d.className='cone'+(r?' occupied':'');d.textContent=l;d.title=r?`${r.nombre} — ${r.modelo}`:'Disponible';$('bikeMap').append(d)}
 $('pending').innerHTML=active.filter(r=>r.cono==='PENDIENTE').map(vehicleCard).join('')||'<small>No hay vehículos pendientes.</small>';$('departed').innerHTML=departed.map(vehicleCard).join('')||'<small>No hay salidas registradas hoy.</small>'}
-function renderHistory(){let q=($('historySearch').value||'').toUpperCase();$('historyList').innerHTML=records.filter(r=>String(r.nombre||'').toUpperCase().includes(q)||String(r.placa||'').toUpperCase().includes(q)).map(historyVehicleCard).join('')||'<small>No se encontraron registros.</small>'}
-$('historySearch').oninput=renderHistory;
+function historyEntryDate(record){
+ const raw=String(record.entry||'').split(',')[0].trim();
+ const m=raw.match(/^(\d{1,2})[\/.-](\d{1,2})[\/.-](\d{4})$/);
+ if(m)return new Date(Number(m[3]),Number(m[2])-1,Number(m[1]));
+ const parsed=new Date(raw);
+ return Number.isNaN(parsed.getTime())?new Date(0):parsed;
+}
+function filteredHistoryRecords(){
+ const q=($('historySearch').value||'').trim().toLocaleLowerCase('es-MX');
+ const from=$('historyFrom').value?new Date($('historyFrom').value+'T00:00:00'):null;
+ const to=$('historyTo').value?new Date($('historyTo').value+'T23:59:59.999'):null;
+ const status=$('historyStatus').value;
+ const type=$('historyType').value;
+ return records.filter(r=>{
+  const searchable=[r.nombre,r.placa,r.direccion,r.identificacion,r.motivo,r.modelo,r.cono,r.tipo].join(' ').toLocaleLowerCase('es-MX');
+  if(q&&!searchable.includes(q))return false;
+  if(status==='active'&&!r.active)return false;
+  if(status==='closed'&&(r.active||!r.exit))return false;
+  if(type!=='all'&&String(r.tipo||'')!==type)return false;
+  const date=historyEntryDate(r);
+  if(from&&date<from)return false;
+  if(to&&date>to)return false;
+  return true;
+ }).sort((a,b)=>historyEntryDate(b)-historyEntryDate(a));
+}
+function renderHistory(){
+ const filtered=filteredHistoryRecords();
+ $('historyCount').textContent=`Mostrando ${filtered.length} de ${records.length} movimientos`;
+ $('historyList').innerHTML=filtered.map(historyVehicleCard).join('')||'<small>No se encontraron registros con esos filtros.</small>';
+}
+['historySearch','historyFrom','historyTo','historyStatus','historyType'].forEach(id=>$(id).addEventListener(id==='historySearch'?'input':'change',renderHistory));
+$('clearHistoryFilters').onclick=()=>{
+ $('historySearch').value='';$('historyFrom').value='';$('historyTo').value='';
+ $('historyStatus').value='all';$('historyType').value='all';renderHistory();
+};
 
 $('exportExcel').onclick=()=>{
-  if(!records.length){alert('No hay registros para exportar.');return;}
+  const exportRecords=filteredHistoryRecords();
+  if(!exportRecords.length){alert('No hay registros que coincidan con los filtros para exportar.');return;}
   if(!window.XLSX){alert('No se pudo cargar el generador de Excel. Verifica tu conexión a Internet e inténtalo de nuevo.');return;}
-  const rows=records.map(r=>{
+  const rows=exportRecords.map(r=>{
     const entryDate=String(r.entry||'').split(',')[0]||'';
     const entryTime=String(r.entry||'');
     const entryResponsible=operatorLabel(r._created_by);
