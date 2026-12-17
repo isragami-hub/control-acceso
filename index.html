@@ -117,7 +117,7 @@ hr{border:0;border-top:1px solid #46515b;margin:15px 0}
 <div class="actions"><button class="primary" id="searchExit">BUSCAR VEHÍCULO</button></div><div id="exitResults" class="cards"></div>
 <div id="exitConfirm" class="hidden"><div class="notice warn" id="exitDetails"></div><label id="coneCheckLabel" class="hidden"><input type="checkbox" id="coneRecovered" style="width:auto"> Confirmo que recuperé físicamente el cono.</label><div class="actions"><button class="secondary" id="cancelExit">REGRESAR</button><button class="primary" id="confirmExit">CONFIRMAR SALIDA</button></div></div>
 </div></section><section id="ocupacion" class="opview hidden"><div class="panel"><h1>Ocupación de identificadores</h1><h2>Conos amarillos</h2><div id="yellowMap" class="gridcones"></div><h2 style="margin-top:16px">Conos anaranjados</h2><div id="orangeMap" class="gridcones"></div><hr><h2>Motocicletas</h2><div id="bikeMap" class="gridcones"></div><hr><h2>Vehículos pendientes de identificador</h2><div id="pending" class="cards"></div><hr><h2>Vehículos con salida registrada hoy</h2><div id="departed" class="cards"></div></div></section><section id="consultaOperativa" class="opview hidden"><div class="panel"><h1>Consulta de movimientos</h1><p class="muted">Consulta básica del historial. Los filtros avanzados y las descargas están en Reportes.</p><label for="operatorHistorySearch">Buscar por nombre, placas, dirección o identificación</label><input id="operatorHistorySearch" placeholder="Escribe el dato que deseas localizar"><div id="operatorHistoryCount" class="notice">Mostrando 0 movimientos</div><div id="operatorHistoryList" class="cards"></div></div></section>
-<div class="actions"><button class="secondary" id="syncNow">SINCRONIZAR AHORA</button><button class="secondary" id="logoutButton">CERRAR SESIÓN</button></div>
+<div class="actions"><button class="secondary hidden" id="syncNow" type="button">REINTENTAR SINCRONIZACIÓN</button><button class="secondary" id="logoutButton">CERRAR SESIÓN</button></div>
 </section>
 <section id="reportes" class="screen view hidden"><div class="panel"><h1>Reportes</h1><p class="muted">Consulta avanzada, filtros y exportación de movimientos.</p></div><section id="historial"><div class="panel"><h1>Historial de movimientos</h1><p class="muted">Consulta y filtra los registros de entradas y salidas de vehículos.</p>
 <label for="historySearch">Buscar por nombre, placas, dirección o identificación</label><input id="historySearch" placeholder="Escribe el dato que deseas localizar">
@@ -1225,6 +1225,13 @@ function formatSyncDate(value){
 function updateSyncStatus(label){
  const pending=pendingSyncCount();
  const last=localStorage.getItem(LAST_SYNC_KEY);
+ const retryButton=$('syncNow');
+ if(retryButton){
+  const needsRetry=!!authUser&&(pending>0||syncState==='error'||syncState==='offline'||!navigator.onLine||offlineSessionMode);
+  retryButton.classList.toggle('hidden',!needsRetry);
+  retryButton.disabled=syncState==='syncing';
+  retryButton.textContent=syncState==='syncing'?'SINCRONIZANDO…':'REINTENTAR SINCRONIZACIÓN';
+ }
  let header='● INDEXEDDB ACTIVO',stateText='Datos guardados en este teléfono.',color='var(--yellow)';
  if(authUser){
   if(syncState==='syncing'){header='● SINCRONIZANDO…';stateText='Enviando y consultando movimientos en Supabase…';color='var(--yellow)';}
